@@ -4,7 +4,7 @@
 """
 选股策略: 底部反弹选股
 
-选股条件采用 STOCK_FILTERS 注册表方式（参考 find_similar_ma5.py），
+选股条件采用 STOCK_FILTERS 注册表方式（参考 find_ma5_shape_similar.py），
 新增条件只需追加一个 _filter_xxx 函数与一行注册；apply_filters 统一执行并返回未通过原因。
 
 数据源：stock_daily_t 最近 200 个交易日日线 + stock_daily_basic_info_t 总市值

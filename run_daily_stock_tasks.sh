@@ -317,29 +317,29 @@ fi
 log "========== 第五批任务：任务与数据监控 =========="
 
 # 步骤30：股票监控预警扫描（读取监控规则，按最新交易日行情判断是否触发并写预警日志）
-log "[步骤31/34] 开始执行 股票监控预警扫描 (monitor_stock_metrix.py)..."
-if ${VENV_PYTHON} monitor_stock_metrix.py >> "${LOG_DIR}/monitor_stock_metrix_${DATE}.log" 2>&1; then
-    log "[步骤31/34] ✅ 股票监控预警扫描 (monitor_stock_metrix.py) 执行成功"
+log "[步骤31/34] 开始执行 股票监控预警扫描 (monitor_stock_trigger_rule.py)..."
+if ${VENV_PYTHON} monitor_stock_trigger_rule.py >> "${LOG_DIR}/monitor_stock_trigger_rule_${DATE}.log" 2>&1; then
+    log "[步骤31/34] ✅ 股票监控预警扫描 (monitor_stock_trigger_rule.py) 执行成功"
 else
-    log "[步骤31/34] ❌ 股票监控预警扫描 (monitor_stock_metrix.py) 执行失败，停止任务"
+    log "[步骤31/34] ❌ 股票监控预警扫描 (monitor_stock_trigger_rule.py) 执行失败，停止任务"
     exit 1
 fi
 
 # 步骤32：数据更新监控
-log "[步骤32/34] 开始执行 数据更新监控 (monitor_stock_data.py)..."
-if ${VENV_PYTHON} monitor_stock_data.py >> "${LOG_DIR}/monitor_stock_data_${DATE}.log" 2>&1; then
-    log "[步骤32/34] ✅ 数据更新监控 (monitor_stock_data.py) 执行成功"
+log "[步骤32/34] 开始执行 数据更新监控 (monitor_data_update_complete.py)..."
+if ${VENV_PYTHON} monitor_data_update_complete.py >> "${LOG_DIR}/monitor_data_update_complete_${DATE}.log" 2>&1; then
+    log "[步骤32/34] ✅ 数据更新监控 (monitor_data_update_complete.py) 执行成功"
 else
-    log "[步骤32/34] ❌ 数据更新监控 (monitor_stock_data.py) 执行失败，停止任务"
+    log "[步骤32/34] ❌ 数据更新监控 (monitor_data_update_complete.py) 执行失败，停止任务"
     exit 1
 fi
 
 # 步骤33：任务运行监控
-log "[步骤33/34] 开始执行 任务运行监控 (monitor_run_daily_tasks.py)..."
-if ${VENV_PYTHON} monitor_run_daily_tasks.py >> "${LOG_DIR}/monitor_run_daily_tasks_${DATE}.log" 2>&1; then
-    log "[步骤33/34] ✅ 任务运行监控 (monitor_run_daily_tasks.py) 执行成功"
+log "[步骤33/34] 开始执行 任务运行监控 (monitor_run_daily_tasks_complete.py)..."
+if ${VENV_PYTHON} monitor_run_daily_tasks_complete.py >> "${LOG_DIR}/monitor_run_daily_tasks_complete_${DATE}.log" 2>&1; then
+    log "[步骤33/34] ✅ 任务运行监控 (monitor_run_daily_tasks_complete.py) 执行成功"
 else
-    log "[步骤33/34] ❌ 任务运行监控 (monitor_run_daily_tasks.py) 执行失败，停止任务"
+    log "[步骤33/34] ❌ 任务运行监控 (monitor_run_daily_tasks_complete.py) 执行失败，停止任务"
     exit 1
 fi
 

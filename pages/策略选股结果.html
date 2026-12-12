@@ -102,9 +102,6 @@
   .strategy-list .status.success { color: #0f9d58; }
   .strategy-list .status.failed { color: #d93025; }
   .strategy-list .status.skipped { color: #e8820c; }
-  /* 面板内的分类切换卡片（条件选股/以股选股） */
-  .run-panel #catTabs { margin: 0 0 2px; }
-  .run-panel #catTabs a { padding: 8px 20px; font-size: 14px; }
   /* 以股选股参数输入区 */
   .fs-box { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #e0e0e0; }
   .fs-box .fs-title { font-size: 15px; font-weight: 600; color: #1a73e8; margin-bottom: 10px; }
@@ -175,7 +172,7 @@
   </a>
   <nav>
     <a href="/strategy">选股策略</a>
-    <a href="/backtest" class="active">策略回测与分析</a>
+    <a href="/backtest" class="active">策略选股与分析</a>
     <a href="/market-overview">大盘指标概览</a>
     <a href="/industry-heat">行业热度</a>
     <a href="/my_stocks">我的股票池</a>
@@ -189,13 +186,13 @@
 </header>
 
 <div class="page-tabs">
-  <a href="/backtest" class="active">策略选股结果</a>
+  <a href="/backtest" data-view="cond">策略选股结果</a>
+  <a href="/backtest?view=fs" data-view="fs">以股选股</a>
   <a href="/strategy_analysis">策略结果分析</a>
   <a href="/backtest_analysis">策略回测</a>
 </div>
 
 <div class="run-panel">
-  <div class="page-tabs" id="catTabs"></div>
   <!-- 条件选股卡片专属操作行：目标日期 + 运行 -->
   <div class="head" id="selectHead">
     <label>目标日期 <input id="runDate" type="date"></label>
@@ -235,6 +232,15 @@ const COLS = [
   {key: 'selected_date',  label: '入选日期',    type: 'str'},
   {key: 'strategy',     label: '策略',        type: 'str'},
 ];
+// 以股选股结果的列：相似度 + 行业分类
+const FS_COLS = [
+  {key: 'ts_code',    label: '股票代码',  type: 'str', link: true},
+  {key: 'stock_name', label: '股票名称',  type: 'str', link: true},
+  {key: 'score',      label: '相似度',    type: 'score'},
+  {key: 'industry',   label: '行业分类',  type: 'str'},
+];
+// 当前视图使用的列（以股选股卡片页 → FS_COLS）
+function activeCols() { return _activeCat === FIND_SIMILAR_CAT ? FS_COLS : COLS; }
 let ROWS = [];
 let KLINE_NAV_ROWS = [];   // 当前筛选排序后的全部结果（跨分页），用于 K 线上一只/下一只
 let sortKey = 'selected_date', sortDir = -1;
@@ -368,22 +374,27 @@ document.getElementById('body').addEventListener('click', e => {
   if (tr) openKlineModal(tr);           // 单击：直接打开浮动卡片
 });
 
-// 初始化：加载策略下拉框，点击表头排序（勾选框列和序号列不参与排序）
-document.getElementById('headRow').innerHTML = '<th><input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)" title="全选当前页"></th><th>序号</th>' + COLS.map(c => {
-  let html = `<th data-key="${c.key}">${c.label}<span class="arrow"></span></th>`;
-  // 短线强弱得分列表头同样可点击排序；列名+? 仍是跳转说明页的超链接
-  if (c.key === 'strategy') html += '<th data-key="sss_score" title="点击按短线强弱得分排序">'
+// 表头：勾选框 + 序号 + 当前视图指标列 + 短线强弱得分（策略选股结果/以股选股列不同）
+function renderHead() {
+  const cols = activeCols();
+  document.getElementById('headRow').innerHTML =
+    '<th><input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)" title="全选当前页"></th><th>序号</th>'
+    + cols.map(c => `<th data-key="${c.key}">${c.label}<span class="arrow"></span></th>`).join('')
+    // 短线强弱得分列表头同样可点击排序；列名+? 仍是跳转说明页的超链接
+    + '<th data-key="sss_score" title="点击按短线强弱得分排序">'
     + '<a href="/sss/framework" target="_blank" style="color:inherit;text-decoration:none" title="点击查看计算说明">短线强弱得分'
     + '<sup style="font-size:11px;color:#aaa;cursor:help;margin-left:2px">?</sup></a>'
     + '<span class="arrow"></span></th>';
-  return html;
-}).join('');
-document.querySelectorAll('th[data-key]').forEach(th => th.onclick = async e => {
+}
+// 表头点击排序（勾选框列和序号列不参与排序）
+document.getElementById('headRow').addEventListener('click', async e => {
   // 点击"短线强弱得分"列名/问号超链接时只跳转说明页，不触发排序
   if (e.target.closest('a')) return;
+  const th = e.target.closest('th[data-key]');
+  if (!th) return;
   const k = th.dataset.key;
   if (sortKey === k) sortDir = -sortDir;
-  else { sortKey = k; sortDir = (k === 'ts_code' || k === 'selected_date' || k === 'sss_score') ? -1 : 1; }
+  else { sortKey = k; sortDir = (k === 'ts_code' || k === 'selected_date' || k === 'sss_score' || k === 'score') ? -1 : 1; }
   render();
   // 首次按得分排序时，分数尚未全量加载：先拉取全部股票评分再重排（空评分排末尾）
   if (k === 'sss_score') {
@@ -393,6 +404,13 @@ document.querySelectorAll('th[data-key]').forEach(th => th.onclick = async e => 
 });
 // 支持 URL 预筛选，如 /backtest?strategy=limitup_1d
 const urlStrategy = new URLSearchParams(location.search).get('strategy') || '';
+
+// 顶部页签视图：默认【策略选股结果】；/backtest?view=fs 直接打开并列的【以股选股】卡片页
+const _pageView = new URLSearchParams(location.search).get('view') === 'fs' ? 'fs' : 'cond';
+document.querySelectorAll('.page-tabs a[data-view]').forEach(a => {
+  a.classList.toggle('active', a.dataset.view === _pageView);
+});
+if (_pageView === 'fs') document.title = '以股选股';
 
 // 起始/结束日期默认取全市场最近一个交易日（YYYYMMDD → YYYY-MM-DD）
 async function setDefaultDates() {
@@ -415,6 +433,8 @@ fetch('/api/strategies').then(r => r.json()).then(d => {
   });
   if (urlStrategy) sel.value = urlStrategy;
 }).finally(async () => {
+  // 以股选股卡片页的结果由 renderCat 负责加载，此处不再覆盖结果列表
+  if (_pageView === 'fs') return;
   // 优先恢复固定的条件选股数据（跨页面切换保留），否则默认查询最新
   const fixed = loadFixQuery();
   if (fixed && fixed.rows && fixed.rows.length) {
@@ -437,7 +457,7 @@ fetch('/api/strategies').then(r => r.json()).then(d => {
   }
 });
 
-// ---- 策略执行面板：条件选股 / 以股选股 两个可切换卡片 ----
+// ---- 策略执行面板：条件选股 / 以股选股 两个并列卡片页 ----
 let _strategyMeta = [];   // 来自 /api/strategies_meta 的全部策略元数据
 let _cats = {};           // {分类名: [策略元数据...]}
 let _catNames = [];
@@ -449,7 +469,7 @@ let _statusTimer = null;            // 条件选股轮询定时器
 // 以股选股：单脚本单选，参数配置复用以股选股.html 的 STRATEGY_CONFIG
 const FIND_SIMILAR_CAT = '以股选股';
 const FS_CONFIG = {
-  'find_similar_ma5.py': {
+  'find_ma5_shape_similar.py': {
     title: '5日均线+成交量节奏相似选股',
     params: [
       { key: 'target', label: '模板股票代码', type: 'text', required: true, placeholder: '如 688213.SH' },
@@ -458,13 +478,24 @@ const FS_CONFIG = {
       { key: 'top', label: '相似度排名前N只', type: 'number', default: 10 },
     ],
   },
-  'find_similar_price_vol.py': {
+  'find_dtw_vol_price_similar.py': {
     title: '量价形态相似选股',
     params: [
       { key: 'code', label: '模板股票代码', type: 'text', default: '605111.SH' },
       { key: 'start', label: '模板起始日', type: 'date' },
       { key: 'end', label: '模板结束日', type: 'date' },
       { key: 'min_score', label: '相似度阈值', type: 'number', step: '0.01', default: 0.70 },
+    ],
+  },
+  // 量价特征余弦高相似策略：默认最近 30 个交易日、相似度阈值 0.75
+  'find_cosine_vol_price_similar.py': {
+    title: '量价特征余弦高相似策略',
+    days: 30,
+    params: [
+      { key: 'target', label: '目标股票代码或名称', type: 'text', required: true, placeholder: '如 688213.SH 或 思特威' },
+      { key: 'start', label: '开始日期', type: 'date', required: true },
+      { key: 'end', label: '结束日期', type: 'date', required: true },
+      { key: 'threshold', label: '相似度阈值', type: 'number', step: '0.01', default: 0.75 },
     ],
   },
 };
@@ -486,32 +517,30 @@ fetch('/api/recent_trade_dates?days=' + FS_DEFAULT_TRADE_DAYS)
   })
   .catch(() => {});
 
-// 加载策略元数据，按分类生成切换卡片，默认展示第一个分类
+// 加载策略元数据，按当前页签渲染策略列表（策略选股结果 → 条件选股；以股选股 → 以股选股）
 fetch('/api/strategies_meta').then(r => r.json()).then(d => {
   _strategyMeta = d.strategies || [];
   _strategyMeta.forEach(s => { (_cats[s.category] = _cats[s.category] || []).push(s); });
   _catNames = Object.keys(_cats);
-  if (_catNames.length) renderCat(_catNames[0]);
+  if (_catNames.length) {
+    renderCat(_pageView === 'fs' ? FIND_SIMILAR_CAT : _catNames[0]);
+  }
 });
-
-// 分类名拼进 onclick 字符串前转义反斜杠与单引号（分类名一般为中文，此处为防御性处理）
-function escJs(s) {
-  const bs = String.fromCharCode(92);    // 反斜杠
-  const sq = String.fromCharCode(39);    // 单引号
-  return String(s || '').split(bs).join(bs + bs).split(sq).join(bs + sq);
-}
 
 function attrEsc(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
-// 渲染分类 tab 栏 + 当前分类下的策略复选框，并切换两个卡片专属区域
+// 渲染当前卡片页下的策略复选框，并切换两个卡片专属区域
 function renderCat(cat) {
   saveFsParams();   // 重渲染前先留住参数区已填内容
   _activeCat = cat;
-  document.getElementById('catTabs').innerHTML = _catNames.map(c =>
-    `<a href="javascript:void(0)" class="${c === cat ? 'active' : ''}"
-        onclick="renderCat('${escJs(c)}')">${c}（${_cats[c].length}）</a>`).join('');
+  // 以股选股：默认按相似度降序（当前排序列不属于该视图时重置）
+  if (cat === FIND_SIMILAR_CAT && sortKey !== 'sss_score'
+      && !FS_COLS.some(c => c.key === sortKey)) {
+    sortKey = 'score';
+    sortDir = -1;
+  }
   const list = document.getElementById('strategyList');
   list.innerHTML = (_cats[cat] || []).map(s => {
     const st = cat === FIND_SIMILAR_CAT ? _fsStatus[s.file] : _statusMap[s.file];
@@ -680,13 +709,15 @@ function fsSeedParams(script) {
   return _fsParams[script];
 }
 
-// 用最近 40 个交易日填充日期参数：起始日=区间内最早的交易日，结束日=最新交易日
+// 用最近 N 个交易日（默认 40，策略可通过 days 配置）填充日期参数：起始日=区间内最早的交易日，结束日=最新交易日
 function seedFsDateDefaults(script) {
   if (!_fsTradingDates || !_fsTradingDates.length) return;
   const o = _fsParams[script];
   if (!o) return;
+  const n = Math.min((FS_CONFIG[script] || {}).days || FS_DEFAULT_TRADE_DAYS,
+                     _fsTradingDates.length);
   const latest = _fsTradingDates[0];
-  const earliest = _fsTradingDates[_fsTradingDates.length - 1];
+  const earliest = _fsTradingDates[n - 1];
   (FS_CONFIG[script].params || []).forEach(p => {
     if (p.type !== 'date') return;
     if (p.key === 'start') o[p.key] = earliest;
@@ -809,11 +840,10 @@ function runFindSimilar() {
   if (!_fsScript) { alert('请先勾选一个以股选股策略'); return; }
   saveFsParams();
   const args = getFsArgs();
-  // ma5 的模板代码与日期区间为必填（与以股选股.html/后端校验保持一致）
-  if (_fsScript === 'find_similar_ma5.py') {
-    if (!args.target) { alert('请填写模板股票代码，如 688213.SH'); return; }
-    if (!args.start || !args.end) { alert('请填写开始日期和结束日期（YYYYMMDD）'); return; }
-  }
+  // 按配置校验必填项（ma5 / 余弦策略的模板代码与日期区间为必填，与后端校验保持一致）
+  const missing = (FS_CONFIG[_fsScript].params || [])
+    .filter(p => p.required && !args[p.key]).map(p => p.label);
+  if (missing.length) { alert('请填写：' + missing.join('、')); return; }
   const btn = document.getElementById('fsRunBtn');
   btn.disabled = true; btn.textContent = '执行中…';
   setFindSimilarStatus(_fsScript, 'running', '⏳ 正在执行选股脚本，请稍候…');
@@ -873,10 +903,11 @@ function todayCompact() {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
 }
 
-// 按当前卡片同步结果区：横幅文案 + 条件选股专属筛选控件显隐
+// 按当前卡片同步结果区：表头列、横幅文案 + 条件选股专属筛选控件显隐
 function syncResultView() {
   const bar = document.querySelector('.bar');
   const el = document.getElementById('fsResultBar');
+  renderHead();   // 以股选股 → 相似度/行业分类列；策略选股结果 → 入选日期/策略列
   if (_activeCat !== FIND_SIMILAR_CAT) {
     bar.classList.remove('fs-mode');
     el.style.display = 'none';
@@ -910,13 +941,16 @@ function showFindSimilarResults(script) {
       _fsResult = {
         title: (FS_CONFIG[script] || {}).title || script,
         template: tpl,
-        // 每行带上策略名与计算结果日期（交易日），供表格展示与加入我的股票池使用
+        // 每行带上策略名与计算结果日期（交易日），供表格展示与加入我的股票池使用；
+        // score/industry 由余弦策略日志给出（其他策略为空，显示 —）
         rows: (d.stocks || []).map(x => ({
           ts_code: x.ts_code,
           stock_name: x.stock_name,
           strategy: (FS_CONFIG[script] || {}).title || script,
           selected_date: d.result_date || '',
-          is_template: !!(d.template_code && x.ts_code === d.template_code),
+          score: (x.score == null ? null : Number(x.score)),
+          industry: x.industry || '',
+          is_template: !!(x.is_template || (d.template_code && x.ts_code === d.template_code)),
         })),
       };
       currentPage = 1;
@@ -1086,6 +1120,11 @@ async function downloadFsCsv() {
 
 function fmt(v, type) {
   if (v === null || v === undefined) return '<span class="null">—</span>';
+  // 相似度：保留 4 位小数（目标股票为 1.0000）
+  if (type === 'score') {
+    const n = Number(v);
+    return isFinite(n) ? n.toFixed(4) : '<span class="null">—</span>';
+  }
   if (type === 'pct') {
     const cls = v > 0 ? 'up' : (v < 0 ? 'down' : '');
     return `<span class="${cls}">${v.toFixed(2)}</span>`;
@@ -1137,22 +1176,35 @@ function renderCell(r, c) {
   return `<td>${content}</td>`;
 }
 
+// 以股选股结果排序：目标股票固定第一行，其余按当前排序列（默认相似度降序）
+function fsSortedRows(src) {
+  const list = (src || []).slice();
+  const numeric = sortKey === 'score' || sortKey === 'sss_score';
+  const value = r => {
+    if (sortKey === 'sss_score') {
+      const s = _sssMap[r.ts_code];
+      return s && s.composite != null ? s.composite : null;
+    }
+    const v = r[sortKey];
+    return (v === null || v === undefined || v === '') ? null : v;
+  };
+  list.sort((a, b) => {
+    const va = value(a), vb = value(b);
+    if (va === null) return 1;    // 空值排最后
+    if (vb === null) return -1;
+    if (numeric) return (va - vb) * sortDir;
+    return va < vb ? -sortDir : (va > vb ? sortDir : 0);
+  });
+  const ti = list.findIndex(r => r.is_template);
+  if (ti > 0) list.unshift(list.splice(ti, 1)[0]);   // 目标股票固定第一行
+  return list;
+}
+
 function render() {
   // 结果列表随卡片独立：以股选股卡片展示相似股票（未执行则为空），条件选股卡片展示策略选股结果
   let rows;
   if (_activeCat === FIND_SIMILAR_CAT) {
-    rows = _fsResult ? _fsResult.rows.slice() : _fsDbRows.slice();
-    // 以股选股结果支持按短线强弱得分排序（其余列无数据）
-    if (rows.length && sortKey === 'sss_score') {
-      rows.sort((a, b) => {
-        const sa = _sssMap[a.ts_code], sb = _sssMap[b.ts_code];
-        const va = sa && sa.composite != null ? sa.composite : null;
-        const vb = sb && sb.composite != null ? sb.composite : null;
-        if (va === null) return 1;
-        if (vb === null) return -1;
-        return (va - vb) * sortDir;
-      });
-    }
+    rows = fsSortedRows(_fsResult ? _fsResult.rows : _fsDbRows);
   } else {
     rows = sortedRows();
   }
@@ -1177,11 +1229,9 @@ function render() {
     `<tr class="data-row${r.is_template ? ' tpl-row' : ''}">`
     + `<td><input type="checkbox" class="row-cb" data-code="${r.ts_code||''}" data-name="${(r.stock_name||'').replace(/"/g,'&quot;')}" data-date="${isFsView ? (r.selected_date || todayCompact()) : (r.selected_date||'')}" data-strategy="${isFsView ? (_fsResult.title).replace(/"/g,'&quot;') : (r.strategy||'').replace(/"/g,'&quot;')}"></td>`
     + `<td>${r.is_template ? '<span class="tpl-badge">模板</span>' : ((currentPage - 1) * PAGE_SIZE + i + 1)}</td>`
-    + COLS.map(c => {
-        let cells = renderCell(r, c);
-        if (c.key === 'strategy') cells += `<td class="sss-cell" data-code="${r.ts_code||''}">${sssCellHtml(r.ts_code)}</td>`;
-        return cells;
-      }).join('') + '</tr>').join('');
+    + activeCols().map(c => renderCell(r, c)).join('')
+    + `<td class="sss-cell" data-code="${r.ts_code||''}">${sssCellHtml(r.ts_code)}</td>`
+    + '</tr>').join('');
   renderPager(currentPage, totalPages);
   loadVisibleSSS(pageRows);
 }
@@ -1312,6 +1362,9 @@ function openKlineModal(tr) {
   if (!cb || !cb.dataset.code) return;
   openKlineByCode(cb.dataset.code, cb.dataset.name || '');
 }
+
+// 首屏表头（默认策略选股结果列）；以股选股卡片页由 syncResultView 重建为相似度/行业列
+renderHead();
 
 </script>
 <script>

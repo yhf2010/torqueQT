@@ -12,10 +12,10 @@
 
 用法：
   # 从 app.py 导入
-  from monitor_run_daily_tasks import parse_cron_run, write_run_log, get_allowed_scripts
+  from monitor_run_daily_tasks_complete import parse_cron_run, write_run_log, get_allowed_scripts
 
   # 独立运行（解析并写入数据库）
-  python monitor_run_daily_tasks.py
+  python monitor_run_daily_tasks_complete.py
 """
 
 import difflib

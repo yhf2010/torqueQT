@@ -9,7 +9,7 @@ app.py 的 /api/manual_tasks 接口调用本模块。
 
 数据来源：策略选股结果页（条件选股）点击【运行策略】后，
 app.py /api/strategies_run 后台执行 select_*.py / find_similar_*.py，
-并通过 monitor_run_daily_tasks.write_manual_run_log(source='strategy') 写入
+并通过 monitor_run_daily_tasks_complete.write_manual_run_log(source='strategy') 写入
 task_run_log_t（每次提交独立 run_id=strategy_YYYYMMDD_HHMMSS_<script>）。
 
 提供：
@@ -44,7 +44,7 @@ def _dt_str(v):
 
 
 def _load_strategy_titles():
-    """扫描 select_*.py / find_similar_*.py，建立 脚本文件名 → 策略中文名 映射。
+    """扫描 select_*.py / find_*similar*.py，建立 脚本文件名 → 策略中文名 映射。
 
     优先取 STRATEGY_NAME 常量（其次 record_selected_stocks 首参字面量）；
     再取模块 docstring 中「选股策略: xxx」的名称行；
@@ -52,7 +52,7 @@ def _load_strategy_titles():
     """
     global _TITLE_CACHE
     paths = sorted(glob.glob(os.path.join(BASE_DIR, 'select_*.py'))) \
-        + sorted(glob.glob(os.path.join(BASE_DIR, 'find_similar_*.py')))
+        + sorted(glob.glob(os.path.join(BASE_DIR, 'find_*similar*.py')))
     sig = tuple((p, os.path.getmtime(p)) for p in paths)
     if _TITLE_CACHE is not None and _TITLE_CACHE[0] == sig:
         return _TITLE_CACHE[1]

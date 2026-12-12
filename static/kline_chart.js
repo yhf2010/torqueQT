@@ -1050,6 +1050,15 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     return '总市值 ' + mv + '　股东人数 ' + hn + '　TTM PE ' + pe;
   })();
 
+  // 近一年涨跌幅（后端 basic.year_pct：最近收盘 vs 一年前最近交易日收盘）
+  const yearText = (function () {
+    const p = (basic && basic.year_pct != null && isFinite(basic.year_pct)) ? Number(basic.year_pct) : null;
+    if (p == null) return '　　{yflat|近一年涨幅 —}';
+    const up = p >= 0;
+    return '　　{' + (up ? 'yup' : 'ydown') + '|近一年' +
+           (up ? '涨幅 ' : '跌幅 ') + Math.abs(p).toFixed(2) + '%}';
+  })();
+
   // 区间高低点之间的涨跌幅（按两个标签当前所在交易日的先后顺序计算方向）
   function calcRangeStat() {
     const hi = extreme.hi, lo = extreme.lo;
@@ -1144,6 +1153,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
            bollTitleText() +
            (rangeStat ? '　　{' + (rangeStat.up ? 'up' : 'down') + '|区间' +
              (rangeStat.up ? '涨幅 ' : '跌幅 ') + rangeStat.pct.toFixed(2) + '%}' : '') +
+           yearText +
            srDistText();
   };
 
@@ -1192,6 +1202,9 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
                                   blow: { color: '#2f81f7', fontSize: 12 },
                                   up: { color: '#d93025', fontSize: 12 },
                                   down: { color: '#0f9d58', fontSize: 12 },
+                                  yup: { color: '#d93025', fontSize: 12 },
+                                  ydown: { color: '#0f9d58', fontSize: 12 },
+                                  yflat: { color: '#9aa4b2', fontSize: 12 },
                                   resDist: { color: '#e11d48', fontSize: 12 },
                                   supDist: { color: '#2f81f7', fontSize: 12 } } } },
     grid: [

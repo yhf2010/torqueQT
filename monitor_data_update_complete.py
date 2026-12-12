@@ -13,9 +13,9 @@
    基准日 = 查询范围最后一个交易日（未指定范围时取 stock_daily_t 最新交易日）
 
 用法：
-  python monitor_stock_data.py                          # 输出到 pages/data_monitor.json
-  python monitor_stock_data.py --json out.json          # 指定输出路径
-  python monitor_stock_data.py --stdout                 # 输出到终端（供 API 调用）
+  python monitor_data_update_complete.py                          # 输出到 pages/data_monitor.json
+  python monitor_data_update_complete.py --json out.json          # 指定输出路径
+  python monitor_data_update_complete.py --stdout                 # 输出到终端（供 API 调用）
 """
 
 import argparse

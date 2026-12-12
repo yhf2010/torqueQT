@@ -14,8 +14,8 @@
   - near_resistance  ：股价接近压力位（收盘价≤压力位 且 距压力位不超过X%）
 
 用法：
-  python3 monitor_stock_metrix.py            # 使用全市场最新交易日
-  python3 monitor_stock_metrix.py 20261127   # 指定交易日（YYYYMMDD / YYYY-MM-DD）
+  python3 monitor_stock_trigger_rule.py            # 使用全市场最新交易日
+  python3 monitor_stock_trigger_rule.py 20261127   # 指定交易日（YYYYMMDD / YYYY-MM-DD）
 """
 
 import json

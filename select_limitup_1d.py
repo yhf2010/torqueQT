@@ -67,7 +67,7 @@ def get_last_n_trade_dates(target_date, n):
     return opens
 
 
-# ---------- 灵活过滤条件（STOCK_FILTERS 注册表，参考 find_similar_ma5.py） ----------
+# ---------- 灵活过滤条件（STOCK_FILTERS 注册表，参考 find_ma5_shape_similar.py） ----------
 # 过滤函数入参为 build_context(...) 生成的单只股票特征上下文，返回 True=通过。
 
 def build_context(ts_code, stock_name, records, target_date):

@@ -12,7 +12,7 @@
 4. T-4~T 日平均换手率 turnover_rate_f 满足（按 T 日总市值分档）：
    100亿~300亿 → > 15%；300亿~500亿 → > 10%；500亿~800亿 → > 8%；>800亿 → > 6%。
 5. 最近 3 个交易日 MA5 > MA30。
-全部条件以 STOCK_FILTERS 注册表实现（参考 find_similar_ma5.py）。
+全部条件以 STOCK_FILTERS 注册表实现（参考 find_ma5_shape_similar.py）。
 选股结果写入 strategy_selected_stock_daily_t 表（便于回测）。
 """
 
@@ -87,7 +87,7 @@ def get_turnover_threshold(total_mv_wan):
     return None
 
 
-# ---------- 灵活过滤条件（STOCK_FILTERS 注册表，参考 find_similar_ma5.py） ----------
+# ---------- 灵活过滤条件（STOCK_FILTERS 注册表，参考 find_ma5_shape_similar.py） ----------
 # 过滤函数入参为 build_context(records) 生成的单只股票特征上下文，返回 True=通过；
 # records 已按日期升序并剔除 close<=0 的脏数据。
 

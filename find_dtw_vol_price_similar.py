@@ -31,7 +31,7 @@
   - 文件夹「量价相似+当日日期后缀」（已存在则复用）
   - CSV「量价相似.csv」（csv.writer + utf-8-sig）
 使用方式：
-python find_similar_price_vol.py --code 300207.SZ --start 20260722 --end 20260911 [--min-score 0.7]
+python find_dtw_vol_price_similar.py --code 300207.SZ --start 20260722 --end 20260911 [--min-score 0.7]
 """
 
 import os

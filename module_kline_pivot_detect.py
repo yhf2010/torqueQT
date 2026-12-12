@@ -3,10 +3,10 @@
 中枢识别命令行入口
 
 用法：
-  python detect.py --code 688213.SH
-  python detect.py --code 688213.SH --start 20250101 --end 20261127 --min-gap 4
-  python detect.py --all --min-bars 300 --out pivots.csv
-  python detect.py --all --save-db
+  python module_kline_pivot_detect.py --code 688213.SH
+  python module_kline_pivot_detect.py --code 688213.SH --start 20250101 --end 20261127 --min-gap 4
+  python module_kline_pivot_detect.py --all --min-bars 300 --out pivots.csv
+  python module_kline_pivot_detect.py --all --save-db
 """
 
 from __future__ import annotations

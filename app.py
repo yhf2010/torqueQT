@@ -107,7 +107,7 @@ except ModuleNotFoundError:
     raise
 
 from module_mysql_connection import get_mysql_connection, close_connection
-from monitor_run_daily_tasks import (
+from monitor_run_daily_tasks_complete import (
     parse_cron_run,
     write_run_log,
     write_manual_run_log,
@@ -1080,7 +1080,7 @@ def api_stock_data_monitor():
     不传日期时默认最近 10 个交易日。
     """
     try:
-        from monitor_stock_data import collect_data, _json_default
+        from monitor_data_update_complete import collect_data, _json_default
         start_date = (request.args.get('start_date') or '').strip()
         end_date = (request.args.get('end_date') or '').strip()
         if start_date and end_date:
@@ -1867,7 +1867,7 @@ def api_mri_status():
 
 
 # ---------------------------------------------------------------------------
-# 定时任务运行监控：日志解析+数据库写入逻辑在 monitor_run_daily_tasks.py
+# 定时任务运行监控：日志解析+数据库写入逻辑在 monitor_run_daily_tasks_complete.py
 # ---------------------------------------------------------------------------
 
 # 手动执行的在途/最近状态（进程内存保存，Flask 重启后重置）
@@ -2501,7 +2501,7 @@ def api_strategies_run():
     """批量手动执行选股策略脚本：逐个在后台执行，返回每个脚本的启动结果。
 
     请求体：{scripts: ['select_limitup_1d.py', ...], target_date?: 'YYYYMMDD'}
-    脚本白名单：select_*.py（条件选股）和 find_similar_*.py（以股选股）。
+    脚本白名单：select_*.py（条件选股）和 find_*similar*.py（以股选股）。
     响应：{results: [{script, ok, state?, error?}]}
     """
     payload = request.get_json(silent=True) or {}
@@ -2509,9 +2509,9 @@ def api_strategies_run():
     if not isinstance(scripts, list) or not scripts:
         return jsonify({'error': 'scripts 参数不能为空'}), 400
 
-    # 校验脚本名：必须是 select_*.py 或 find_similar_*.py 且文件存在
+    # 校验脚本名：必须是 select_*.py 或 find_*similar*.py 且文件存在
     valid_files = ({os.path.basename(p) for p in glob.glob(os.path.join(BASE_DIR, 'select_*.py'))}
-                   | {os.path.basename(p) for p in glob.glob(os.path.join(BASE_DIR, 'find_similar_*.py'))})
+                   | {os.path.basename(p) for p in glob.glob(os.path.join(BASE_DIR, 'find_*similar*.py'))})
     target_date = (payload.get('target_date') or '').strip()
     cmd_args = []
     if target_date:
@@ -2520,7 +2520,7 @@ def api_strategies_run():
         cmd_args.extend(['--target-date', target_date])
 
     # 脚本级命令行参数（key=脚本名，value=参数字典）：
-    #   支持脚本通过 argparse 接收 --xxx 参数，如 find_similar_ma5.py 的 --top
+    #   支持脚本通过 argparse 接收 --xxx 参数，如 find_ma5_shape_similar.py 的 --top
     #   每项 (key, value) 依次拼接为 "--{key} {value}" 追加到该脚本命令行末尾
     scripts_args = payload.get('scripts_args') or {}
     if not isinstance(scripts_args, dict):
@@ -2662,7 +2662,7 @@ def api_cron_log():
 
 
 # 标题形如 "二浪日线选股策略 (select_2wave_daily.py)"，去掉括号内文件名
-_TITLE_FILE_SUFFIX = re.compile(r'[（(]\s*(?:select_|find_similar_)[^）)]*\.py\s*[）)]')
+_TITLE_FILE_SUFFIX = re.compile(r'[（(]\s*(?:select_|find_)[^）)]*\.py\s*[）)]')
 # docstring 首行形如 "选股策略: 当日涨停选股策略"，去掉前缀只留策略名
 _TITLE_PREFIX = re.compile(r'^选股策略[：:]\s*')
 _strategy_meta_cache = {}   # {文件mtime: 元数据}，select/find_similar 文件运行期不变，缓存一次即可
@@ -2726,9 +2726,9 @@ def _parse_strategy_file(path):
 
 
 def _load_strategies_meta():
-    """扫描全部 select_*.py 和 find_similar_*.py，按类别+文件名排序，结果按文件 mtime 缓存。"""
+    """扫描全部 select_*.py 和 find_*similar*.py（以股选股），按类别+文件名排序，结果按文件 mtime 缓存。"""
     select_paths = sorted(glob.glob(os.path.join(BASE_DIR, 'select_*.py')))
-    find_paths = sorted(glob.glob(os.path.join(BASE_DIR, 'find_similar_*.py')))
+    find_paths = sorted(glob.glob(os.path.join(BASE_DIR, 'find_*similar*.py')))
     all_paths = select_paths + find_paths
     sig = tuple((p, os.path.getmtime(p)) for p in all_paths)
     if _strategy_meta_cache.get('sig') != sig:
@@ -3885,6 +3885,24 @@ def api_kline():
         basic = {}
     if basic is not None:
         basic['holder_num'] = holder_num
+    # 近一年涨跌幅（K线指标栏）：最近收盘价 相对 一年前最近一个交易日收盘价
+    # trade_date 为 varchar(8) 的 YYYYMMDD，需在 Python 侧算好截止日期再按字符串比较
+    year_pct = None
+    last_date = rows[-1]['trade_date']
+    cutoff = (datetime.strptime(last_date, '%Y%m%d') - timedelta(days=365)).strftime('%Y%m%d')
+    base_rows = query_db(
+        "SELECT close FROM stock_daily_t "
+        "WHERE ts_code = %s AND trade_date <= %s "
+        "ORDER BY trade_date DESC LIMIT 1", (code, cutoff))
+    last_close = rows[-1]['close']
+    if base_rows and base_rows[0]['close'] and last_close:
+        base_close = float(base_rows[0]['close'])
+        if base_close > 0:
+            year_pct = round((float(last_close) - base_close) / base_close * 100, 2)
+    if basic is None and year_pct is not None:
+        basic = {}
+    if basic is not None:
+        basic['year_pct'] = year_pct
     # 所属行业/板块（东方财富行业板块，供K线标题悬浮卡片展示）
     # 一只股票通常归属多个板块，取前 10 个（至少 5 个，数据不足时返回实际数量）
     ind_rows = query_db(
@@ -4977,7 +4995,7 @@ def api_my_strategy():
 
 
 # ---------------------------------------------------------------------------
-# 以股选股（find_similar_*.py）页面与执行接口
+# 以股选股（find_*similar*.py）页面与执行接口
 # ---------------------------------------------------------------------------
 
 _find_similar_state = {}   # {script: {status, start, end, rc, duration, log, pid, params}}
@@ -4992,13 +5010,14 @@ def find_similar_page():
 
 @app.route('/api/find_similar_run', methods=['POST'])
 def api_find_similar_run():
-    """后台执行 find_similar_*.py 脚本，返回启动结果。
+    """后台执行 find_*similar*.py 脚本，返回启动结果。
 
-    请求体：{script: 'find_similar_ma5.py', args: {target: '301171.SZ', ...}}
+    请求体：{script: 'find_ma5_shape_similar.py', args: {target: '301171.SZ', ...}}
     """
     payload = request.get_json(silent=True) or {}
     script = (payload.get('script') or '').strip()
-    if not re.fullmatch(r'find_similar_[A-Za-z0-9_]+\.py', script):
+    # 以股选股脚本白名单：find_*similar*.py（含量价特征余弦策略）
+    if not re.fullmatch(r'find_[A-Za-z0-9_]*similar[A-Za-z0-9_]*\.py', script):
         return jsonify({'error': '脚本名不合法'}), 400
     script_path = os.path.join(BASE_DIR, script)
     if not os.path.isfile(script_path):
@@ -5012,8 +5031,23 @@ def api_find_similar_run():
         # 构造命令行参数
         args_map = payload.get('args') or {}
         cmd_args = []
-        # find_similar_ma5.py：模板代码为位置参数，另需 --start/--end
-        if script == 'find_similar_ma5.py':
+        # find_cosine_vol_price_similar.py：--target/--start/--end/--threshold
+        if script == 'find_cosine_vol_price_similar.py':
+            target = (args_map.get('target') or '').strip()
+            if not target:
+                return jsonify({'error': '缺少目标股票代码或名称 target 参数'}), 400
+            cmd_args.extend(['--target', target])
+            start = (args_map.get('start') or '').strip()
+            end = (args_map.get('end') or '').strip()
+            if start:
+                cmd_args.extend(['--start', start])
+            if end:
+                cmd_args.extend(['--end', end])
+            threshold = args_map.get('threshold')
+            if threshold not in (None, ''):
+                cmd_args.extend(['--threshold', str(threshold)])
+        # find_ma5_shape_similar.py：模板代码为位置参数，另需 --start/--end
+        elif script == 'find_ma5_shape_similar.py':
             target = (args_map.get('target') or args_map.get('code') or '').strip()
             if not target:
                 return jsonify({'error': '缺少模板股票代码 target/code 参数'}), 400
@@ -5024,7 +5058,7 @@ def api_find_similar_run():
             cmd_args.append(target)
             cmd_args.extend(['--start', start, '--end', end])
         else:
-            # find_similar_price_vol.py 用 --code/--start/--end
+            # find_dtw_vol_price_similar.py 用 --code/--start/--end
             code = (args_map.get('code') or '').strip()
             if code:
                 cmd_args.extend(['--code', code])
@@ -5138,16 +5172,22 @@ def api_find_similar_results():
     except OSError:
         return jsonify({'error': '日志文件不存在'}), 500
 
-    # 从参数中提取模板股票代码
+    # 从参数中提取模板股票代码（余弦策略允许填名称，故优先用日志中解析出的代码）
     params = s.get('params') or {}
     if params.get('target'):
         template_code = params['target'].upper().strip()
     elif params.get('code'):
         template_code = params['code'].upper().strip()
+    for line in lines:
+        if '目标股票' in line or '目标标的' in line:
+            m = re.search(r'([0-9A-Za-z]{5,6}\.(?:SH|SZ|BJ))', line, re.I)
+            if m:
+                template_code = m.group(1).upper()
+                break
 
     # 解析计算结果日期（结果列表的交易日）：
     # - 旧 ma5/wave2 日志为"目标日期[: ]YYYYMMDD"
-    # - find_similar_ma5 新日志为"日期区间: YYYYMMDD ~ YYYYMMDD"，取结束日
+    # - find_ma5_shape_similar 新日志为"日期区间: YYYYMMDD ~ YYYYMMDD"，取结束日
     # - price_vol 取"候选扫描区间"终点日
     result_date = None
     for line in lines:
@@ -5164,7 +5204,9 @@ def api_find_similar_results():
                 break
 
     # 解析 "🔥 相似度排名" 后的股票列表
+    # 行格式：" 1. 301171.SZ 最终=0.9..." / " 1. 688213.SH 思特威 行业=半导体 相似度=1.0000"
     in_results = False
+    stock_rows = []
     for line in lines:
         stripped = line.strip()
         if '相似度排名' in stripped:
@@ -5172,23 +5214,31 @@ def api_find_similar_results():
             continue
         if not in_results:
             continue
-        # 匹配 " 1. 301171.SZ 最终=..." 或 " 1. 301171.SZ 综合=..."
         m = re.match(r'\d+\.\s+([A-Za-z0-9.]+)', stripped)
         if m:
-            stocks.append(m.group(1))
+            code = m.group(1)
+            score_m = re.search(r'相似度=([0-9.]+)', stripped)
+            ind_m = re.search(r'行业=(\S+)', stripped)
+            stocks.append(code)
+            stock_rows.append({
+                'ts_code': code,
+                'score': float(score_m.group(1)) if score_m else None,
+                'industry': ind_m.group(1) if ind_m else None,
+            })
         elif stripped and not stripped.startswith('=') and not stripped.startswith('🎉'):
             break  # 结果列表结束
 
-    # 补充股票名称
+    # 补充股票名称/行业
     if stocks:
         placeholders = ','.join(['%s'] * len(stocks))
         rows = query_db(f"""
-            SELECT ts_code, stock_name FROM stock_info_t
+            SELECT ts_code, stock_name, industry FROM stock_info_t
             WHERE ts_code IN ({placeholders})
         """, tuple(stocks))
         name_map = {r['ts_code']: r['stock_name'] for r in rows} if rows else {}
+        industry_map = {r['ts_code']: r.get('industry') for r in rows} if rows else {}
     else:
-        name_map = {}
+        name_map, industry_map = {}, {}
 
     # 模板股票名称
     template_name = None
@@ -5198,7 +5248,14 @@ def api_find_similar_results():
         if rows:
             template_name = rows[0]['stock_name']
 
-    result_list = [{'ts_code': s, 'stock_name': name_map.get(s)} for s in stocks]
+    result_list = [{
+        'ts_code': r['ts_code'],
+        'stock_name': name_map.get(r['ts_code']),
+        # 相似度/行业：余弦策略日志中直接给出，其余策略回退到 stock_info_t
+        'score': r['score'],
+        'industry': r['industry'] or industry_map.get(r['ts_code']),
+        'is_template': bool(template_code and r['ts_code'] == template_code),
+    } for r in stock_rows]
     return jsonify({
         'template_code': template_code,
         'template_name': template_name,

@@ -24,11 +24,11 @@
   - 选股结果写 strategy_selected_stock_daily_t（便于回测）
 
 用法：
-  python3 find_similar_ma5.py 688213.SH --start 20260101 --end 20260630 --top 10
-  python3 find_similar_ma5.py 688213.SH --start 2026-01-01 --end 2026-06-30
+  python3 find_ma5_shape_similar.py 688213.SH --start 20260101 --end 20260630 --top 10
+  python3 find_ma5_shape_similar.py 688213.SH --start 2026-01-01 --end 2026-06-30
 
 作为模块调用：
-  from find_similar_ma5 import find_similar_ma5
+  from find_ma5_shape_similar import find_similar_ma5
   rows = find_similar_ma5('688213.SH', '20260101', '20260630', top_n=10)
 """
 

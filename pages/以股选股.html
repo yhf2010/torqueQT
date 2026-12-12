@@ -67,6 +67,8 @@
   .stock-header .badge.rank { background: #e8f5e9; color: #0f9d58; }
   .stock-header .code { font-size: 15px; font-weight: 600; }
   .stock-header .name { font-size: 14px; color: #666; }
+  .stock-header .metric { font-size: 12px; color: #1a73e8; background: #e8f0fe;
+                          padding: 2px 8px; border-radius: 10px; }
   .stock-header .toggle-btn { margin-left: auto; font-size: 13px; color: #1a73e8;
                                border: 1px solid #1a73e8; border-radius: 6px;
                                padding: 4px 12px; background: #fff; cursor: pointer;
@@ -87,7 +89,7 @@
   </a>
   <nav>
     <a href="/strategy">选股策略</a>
-    <a href="/backtest">策略回测与分析</a>
+    <a href="/backtest">策略选股与分析</a>
     <a href="/market-overview">大盘指标概览</a>
     <a href="/industry-heat">行业热度</a>
     <a href="/my_stocks">我的股票池</a>
@@ -121,7 +123,7 @@
 <script>
 // 策略参数配置（从 URL ?script=xxx 读取）
 const STRATEGY_CONFIG = {
-  'find_similar_ma5.py': {
+  'find_ma5_shape_similar.py': {
     title: '5日均线+成交量节奏相似选股',
     params: [
       { key: 'target', label: '模板股票代码', type: 'text', required: true, placeholder: '如 688213.SH' },
@@ -130,13 +132,23 @@ const STRATEGY_CONFIG = {
       { key: 'top', label: '相似度排名前N只', type: 'number', default: 10 },
     ],
   },
-  'find_similar_price_vol.py': {
+  'find_dtw_vol_price_similar.py': {
     title: '量价形态相似选股',
     params: [
       { key: 'code', label: '模板股票代码', type: 'text', default: '605111.SH' },
       { key: 'start', label: '模板起始日', type: 'date', default: '20260127' },
       { key: 'end', label: '模板结束日', type: 'date', default: '20260615' },
       { key: 'min_score', label: '相似度阈值', type: 'number', step: '0.01', default: 0.70 },
+    ],
+  },
+  // 量价特征余弦高相似策略：日期留空时脚本默认最近 30 个交易日，阈值默认 0.75
+  'find_cosine_vol_price_similar.py': {
+    title: '量价特征余弦高相似策略',
+    params: [
+      { key: 'target', label: '目标股票代码或名称', type: 'text', required: true, placeholder: '如 688213.SH 或 思特威' },
+      { key: 'start', label: '开始日期', type: 'date' },
+      { key: 'end', label: '结束日期', type: 'date' },
+      { key: 'threshold', label: '相似度阈值', type: 'number', step: '0.01', default: 0.75 },
     ],
   },
 };
@@ -267,14 +279,18 @@ function renderStocks(d, args) {
   // 构建股票列表：模板在第一行，相似股票依次排列
   // 后端结果已含模板置顶（相似度1.0），这里去重，模板行统一用本地构造的样式
   const items = [];
+  const byCode = {};
+  (d.stocks || []).forEach(s => { byCode[s.ts_code] = s; });
   if (d.template_code) {
-    items.push({ ts_code: d.template_code, stock_name: d.template_name,
-                 isTemplate: true, rank: 0 });
+    const t = byCode[d.template_code] || {};
+    items.push({ ts_code: d.template_code, stock_name: d.template_name || t.stock_name,
+                 isTemplate: true, rank: 0, score: t.score, industry: t.industry });
   }
   (d.stocks || []).forEach((s) => {
     if (d.template_code && s.ts_code === d.template_code) return;
     items.push({ ts_code: s.ts_code, stock_name: s.stock_name,
-                 isTemplate: false, rank: items.length });
+                 isTemplate: false, rank: items.length,
+                 score: s.score, industry: s.industry });
   });
 
   if (!items.length) {
@@ -294,6 +310,8 @@ function renderStocks(d, args) {
         ${s.isTemplate ? '<span class="badge tpl">模板</span>' : `<span class="badge rank">第${s.rank}名</span>`}
         <span class="code">${s.ts_code}</span>
         <span class="name">${s.stock_name || ''}</span>
+        ${s.score != null ? `<span class="metric">相似度 ${Number(s.score).toFixed(4)}</span>` : ''}
+        ${s.industry ? `<span class="metric">行业 ${s.industry}</span>` : ''}
         <button class="sr-btn" onclick="event.stopPropagation(); addSr(${i}, 'res')" title="新增压力线">+ 压力</button>
         <button class="sr-btn" onclick="event.stopPropagation(); addSr(${i}, 'sup')" title="新增支撑线">+ 支撑</button>
         <button class="sr-btn" onclick="event.stopPropagation(); beginTrend(${i})" title="新增趋势线">+趋势</button>

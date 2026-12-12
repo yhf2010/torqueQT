@@ -14,7 +14,7 @@
 6. 最近 1 个交易日涨幅（(close - 前一日收盘价) / 前一日收盘价）> 5%。
 7. 最近 1 个交易日成交额 amount × 1000 > 5 亿。
 
-过滤条件采用 STOCK_FILTERS 注册表方式（参考 find_similar_ma5.py），
+过滤条件采用 STOCK_FILTERS 注册表方式（参考 find_ma5_shape_similar.py），
 新增条件只需追加一个 _filter_xxx 函数与一行注册；apply_filters 统一执行并返回未通过原因。
 
 选股结果写入 strategy_selected_stock_daily_t 表（便于回测）。
