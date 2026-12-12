@@ -12,11 +12,11 @@ A股大盘风险指数（Market Risk Index, MRI）
   4. 离线可验证：--selftest 用合成样本验证打分与合成逻辑，不依赖外网。
 
 用法
-  python report_market_risk_index.py                          # 自动取数（需 akshare）
-  python report_market_risk_index.py --input mri_manual.json  # 自动取数 + 手工补数（推荐）
-  python report_market_risk_index.py --init-manual            # 生成手工补数模板
-  python report_market_risk_index.py --selftest               # 离线自检
-  python report_market_risk_index.py --json out.json          # 指定 JSON 输出路径
+  python report_market_risk_metrix.py                          # 自动取数（需 akshare）
+  python report_market_risk_metrix.py --input mri_manual.json  # 自动取数 + 手工补数（推荐）
+  python report_market_risk_metrix.py --init-manual            # 生成手工补数模板
+  python report_market_risk_metrix.py --selftest               # 离线自检
+  python report_market_risk_metrix.py --json out.json          # 指定 JSON 输出路径
 
 指标可获取性（AkShare 免费源实测，2026-09）
   ✅ 全自动（17 项）：PE分位、PB分位、ERP、融资余额/流通市值、期权IV、涨停家数、
@@ -25,7 +25,7 @@ A股大盘风险指数（Market Risk Index, MRI）
   注意：PMI 优先取【国家统计局官方制造业PMI】(macro_china_pmi，更新至最新月)；
         备选金十源 (macro_china_pmi_yearly) 数据仅更新至 2025-08，已降级为兜底。
   注意：热门赛道成交额占比 = 申万一级行业成交额前3 / 31个一级行业成交额合计 × 100%。
-        数据源：东财行业板块接口（calc_em_boards.get_industry_boards，含三级降级）+ 申万一级名单（ak.sw_index_first_info）。
+        数据源：东财行业板块接口（module_get_dfcf_industry.get_industry_boards，含三级降级）+ 申万一级名单（ak.sw_index_first_info）。
   注意：股指期货年化贴水（IF/IC/IM）取自本地 MySQL（stock_index_future_daily_t 期货
         主力连续 × stock_index_daily_t 现货指数），原始口径未剔除分红，不依赖外网。
   注意：期权 PCR 取自 Tushare Pro（opt_basic + opt_daily，需 2000 积分），中金所
@@ -702,8 +702,8 @@ def fetch_all(verbose: bool = True):
         "环保", "美容护理",
     ]
     try:
-        import calc_em_boards
-        boards = calc_em_boards.get_industry_boards(no_proxy=True)
+        import module_get_dfcf_industry
+        boards = module_get_dfcf_industry.get_industry_boards(no_proxy=True)
         if boards is not None and not boards.empty and "成交额(元)" in boards.columns:
             # 申万一级行业名单：akshare -> tushare(去"申万"前缀) -> 硬编码兜底
             lv1_names = None

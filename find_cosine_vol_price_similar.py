@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-选股策略: 量价特征余弦高相似策略
+选股策略: 余弦量价特征相似选股
 ================================================================
 按目标股票在指定区间内的量价特征（放量/上涨 四状态布尔特征），
 用余弦相似度检索全市场走势最接近的股票。
@@ -34,8 +34,9 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import module_cosine_vol_price_similar as cvps
+from module_insert_strategy_selected_record import record_selected_stocks
 
-STRATEGY_NAME = '量价特征余弦高相似策略'
+STRATEGY_NAME = '余弦量价特征相似选股'
 DEFAULT_WINDOW_DAYS = 30      # 默认取最近 30 个交易日
 DEFAULT_THRESHOLD = 0.75      # 默认相似度阈值
 
@@ -152,6 +153,15 @@ def main():
               f'行业={r["industry"]} 相似度={r["score"]:.4f}{tag}')
     if not ctx['hit_count']:
         print(f'   （没有股票达到相似度阈值 {ctx["threshold"]:.2f}，可下调阈值或延长区间）')
+
+    # 选股结果入库（便于回测）：仅记录相似股票，目标股票本身不计入
+    hits = [{'ts_code': r['ts_code'], 'stock_name': r['stock_name'],
+             'selected': 1, 'similarity': r['score']}
+            for r in rows if not r['is_template']]
+    record_selected_stocks(STRATEGY_NAME, hits, ctx['end'])
+    if hits:
+        print(f'✅ 选股结果已入库：{len(hits)} 只（日期 {ctx["end"]}）')
+
     print(f'\n🎉 {STRATEGY_NAME}完成：目标股票 1 只 + 相似股票 {ctx["hit_count"]} 只')
     return 0
 

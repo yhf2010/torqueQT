@@ -286,31 +286,31 @@ else
 fi
 
 # 步骤28：策略结果分析统计
-log "[步骤28/34] 开始执行 策略结果分析统计 (calc_strategy_result_analysis.py)..."
-if ${VENV_PYTHON} calc_strategy_result_analysis.py >> "${LOG_DIR}/calc_strategy_result_analysis_${DATE}.log" 2>&1; then
-    log "[步骤28/34] ✅ 策略结果分析统计 (calc_strategy_result_analysis.py) 执行成功"
+log "[步骤28/34] 开始执行 策略结果分析统计 (calc_strategy_selected_stock_daily.py)..."
+if ${VENV_PYTHON} calc_strategy_selected_stock_daily.py >> "${LOG_DIR}/calc_strategy_selected_stock_daily_${DATE}.log" 2>&1; then
+    log "[步骤28/34] ✅ 策略结果分析统计 (calc_strategy_selected_stock_daily.py) 执行成功"
 else
-    log "[步骤28/34] ❌ 策略结果分析统计 (calc_strategy_result_analysis.py) 执行失败，停止任务"
+    log "[步骤28/34] ❌ 策略结果分析统计 (calc_strategy_selected_stock_daily.py) 执行失败，停止任务"
     exit 1
 fi
 
 log "========== 第四批任务：报告生成 =========="
 
 # 步骤29：大盘指标体系
-log "[步骤29/34] 开始执行 大盘指标体系 (report_market_overview_metricx.py)..."
-if ${VENV_PYTHON} report_market_overview_metricx.py >> "${LOG_DIR}/report_market_overview_metricx_${DATE}.log" 2>&1; then
-    log "[步骤29/34] ✅ 大盘指标体系 (report_market_overview_metricx.py) 执行成功"
+log "[步骤29/34] 开始执行 大盘指标体系 (report_market_overview_metrix.py)..."
+if ${VENV_PYTHON} report_market_overview_metrix.py >> "${LOG_DIR}/report_market_overview_metrix_${DATE}.log" 2>&1; then
+    log "[步骤29/34] ✅ 大盘指标体系 (report_market_overview_metrix.py) 执行成功"
 else
-    log "[步骤29/34] ❌ 大盘指标体系 (report_market_overview_metricx.py) 执行失败，停止任务"
+    log "[步骤29/34] ❌ 大盘指标体系 (report_market_overview_metrix.py) 执行失败，停止任务"
     exit 1
 fi
 
 # 步骤30：行业短线热度分析
-log "[步骤30/34] 开始执行 行业短线热度分析 (report_industry_heat.py)..."
-if ${VENV_PYTHON} report_industry_heat.py >> "${LOG_DIR}/report_industry_heat_${DATE}.log" 2>&1; then
-    log "[步骤30/34] ✅ 行业短线热度分析 (report_industry_heat.py) 执行成功"
+log "[步骤30/34] 开始执行 行业短线热度分析 (calc_industry_heat_daily.py)..."
+if ${VENV_PYTHON} calc_industry_heat_daily.py >> "${LOG_DIR}/calc_industry_heat_daily_${DATE}.log" 2>&1; then
+    log "[步骤30/34] ✅ 行业短线热度分析 (calc_industry_heat_daily.py) 执行成功"
 else
-    log "[步骤30/34] ❌ 行业短线热度分析 (report_industry_heat.py) 执行失败，停止任务"
+    log "[步骤30/34] ❌ 行业短线热度分析 (calc_industry_heat_daily.py) 执行失败，停止任务"
     exit 1
 fi
 

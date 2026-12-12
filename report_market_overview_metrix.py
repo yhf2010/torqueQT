@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-大盘指标体系 —— 15指标计算与报告生成 (report_market_overview_metricx.py)
+大盘指标体系 —— 15指标计算与报告生成 (report_market_overview_metrix.py)
 
 五层架构：
   ① 采集层   → 从现有 MySQL 表读取原始数据（stock_daily_t / stock_daily_basic_info_t /
@@ -19,7 +19,7 @@
   补充统计：5类核心宽基ETF（上证50/沪深300/中证500/科创50/创业板）单只成交额≥10亿按类加总
 
 用法：
-  .venv/bin/python report_market_overview_metricx.py
+  .venv/bin/python report_market_overview_metrix.py
 """
 
 import json

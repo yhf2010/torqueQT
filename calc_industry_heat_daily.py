@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-report_industry_heat.py — 股票行业短线热度分析
+calc_industry_heat_daily.py — 股票行业短线热度分析
 
 数据来源：
   - stock_dfcf_industry_t（股票-东财板块映射）

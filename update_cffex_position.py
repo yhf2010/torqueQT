@@ -5,7 +5,7 @@ update_cffex_position.py —— 中金所股指期货（IF/IH/IC/IM）多空持�
 ================================================================================
 
 数据来源：中国金融期货交易所官网（盘后约 16:15 发布 T 日数据），
-抓取逻辑复用同目录 cffex_position.py（前 20 名结算会员成交持仓排名，官方口径）。
+抓取逻辑复用同目录 module_get_cffex_position.py（前 20 名结算会员成交持仓排名，官方口径）。
 
 入库表：cffex_position_daily_t（每合约一行，主力合约 is_main=1）。
 关键口径：
@@ -25,7 +25,7 @@ import sys
 from datetime import datetime
 
 from module_mysql_connection import get_mysql_connection, close_connection
-from cffex_position import (
+from module_get_cffex_position import (
     CffexClient, CffexError, NoDataError,
     PRODUCTS, rank_to_frame, summarize_positions,
 )

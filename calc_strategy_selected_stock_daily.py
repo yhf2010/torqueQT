@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-策略结果分析 · 数据计算层 (calc_strategy_result_analysis.py)
+策略结果分析 · 数据计算层 (calc_strategy_selected_stock_daily.py)
 
 功能：
   按策略聚合 strategy_selected_stock_daily_t 中的 max_gain_10d，
@@ -15,8 +15,8 @@
   会按 FIND_IN_SET 归属到其包含的每一个策略。
 
 用法：
-  python3 calc_strategy_result_analysis.py        # 全量重算（默认）
-  python3 calc_strategy_result_analysis.py -v     # 详细输出
+  python3 calc_strategy_selected_stock_daily.py        # 全量重算（默认）
+  python3 calc_strategy_selected_stock_daily.py -v     # 详细输出
 
 输出表 strategy_result_analysis_t 字段：
   - strategy        策略名称（唯一键）
@@ -102,7 +102,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 70)
-    print("📊 策略结果分析 · 数据计算 (calc_strategy_result_analysis.py)")
+    print("📊 策略结果分析 · 数据计算 (calc_strategy_selected_stock_daily.py)")
     print("=" * 70)
 
     conn = get_mysql_connection()

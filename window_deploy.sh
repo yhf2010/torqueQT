@@ -226,7 +226,7 @@ ok "Python 依赖安装完成"
 # ============================ 5. 同步表结构并初始化数据 ============================
 echo
 log "==================== 步骤 5/8: 同步表结构与初始化数据 ===================="
-DDL_FILE="${INSTALL_DIR}/stock_db_SQL/stock_daily_db_ddl.sql"
+DDL_FILE="${INSTALL_DIR}/init_stock_daily_db/stock_daily_db_ddl.sql"
 [[ -f "${DDL_FILE}" ]] || { err "DDL 文件不存在: ${DDL_FILE}"; exit 1; }
 DDL_WIN="$(cygpath -w "${DDL_FILE}")"
 

@@ -124,7 +124,7 @@
 // 策略参数配置（从 URL ?script=xxx 读取）
 const STRATEGY_CONFIG = {
   'find_ma5_shape_similar.py': {
-    title: '5日均线+成交量节奏相似选股',
+    title: '5日均线相似选股',
     params: [
       { key: 'target', label: '模板股票代码', type: 'text', required: true, placeholder: '如 688213.SH' },
       { key: 'start', label: '开始日期', type: 'date', required: true },
@@ -133,17 +133,17 @@ const STRATEGY_CONFIG = {
     ],
   },
   'find_dtw_vol_price_similar.py': {
-    title: '量价形态相似选股',
+    title: 'DTW量价形态相似选股',
     params: [
-      { key: 'code', label: '模板股票代码', type: 'text', default: '605111.SH' },
+      { key: 'code', label: '模板股票（代码/名称）', type: 'text', default: '605111.SH' },
       { key: 'start', label: '模板起始日', type: 'date', default: '20260127' },
       { key: 'end', label: '模板结束日', type: 'date', default: '20260615' },
       { key: 'min_score', label: '相似度阈值', type: 'number', step: '0.01', default: 0.70 },
     ],
   },
-  // 量价特征余弦高相似策略：日期留空时脚本默认最近 30 个交易日，阈值默认 0.75
+  // 余弦量价特征相似选股：日期留空时脚本默认最近 30 个交易日，阈值默认 0.75
   'find_cosine_vol_price_similar.py': {
-    title: '量价特征余弦高相似策略',
+    title: '余弦量价特征相似选股',
     params: [
       { key: 'target', label: '目标股票代码或名称', type: 'text', required: true, placeholder: '如 688213.SH 或 思特威' },
       { key: 'start', label: '开始日期', type: 'date' },

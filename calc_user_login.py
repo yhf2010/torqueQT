@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-用户登录认证模块 (controller_auth.py)
+用户登录认证模块 (calc_user_login.py)
 
 职责：
   1. 建表 user_login_t（若不存在），并初始化默认账号 luckboy；

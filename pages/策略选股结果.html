@@ -211,6 +211,7 @@
   <button id="queryBtn" class="fs-hide" onclick="query()">查询</button>
   <button class="reset fs-hide" onclick="resetFilters()">重置</button>
   <button id="fixQueryBtn" class="fix fs-hide" onclick="toggleFixQuery()">固定查询条件和结果</button>
+  <label class="fs-only">策略名称 <select id="fsStrategyFilter" onchange="onFsStrategyFilterChange(this.value)"><option value="">全部策略</option></select></label>
   <button id="fixFsBtn" class="fix fs-only" onclick="toggleFixFs()">固定查询条件和结果</button>
   <button class="download fs-hide" id="downloadBtn" onclick="downloadCsv()">下载CSV</button>
   <button class="download fs-only" id="fsDownloadBtn" onclick="downloadFsCsv()">下载CSV</button>
@@ -232,10 +233,11 @@ const COLS = [
   {key: 'selected_date',  label: '入选日期',    type: 'str'},
   {key: 'strategy',     label: '策略',        type: 'str'},
 ];
-// 以股选股结果的列：相似度 + 行业分类
+// 以股选股结果的列：策略名称 + 相似度 + 行业分类
 const FS_COLS = [
   {key: 'ts_code',    label: '股票代码',  type: 'str', link: true},
   {key: 'stock_name', label: '股票名称',  type: 'str', link: true},
+  {key: 'strategy',   label: '策略名称',  type: 'str'},
   {key: 'score',      label: '相似度',    type: 'score'},
   {key: 'industry',   label: '行业分类',  type: 'str'},
 ];
@@ -470,7 +472,7 @@ let _statusTimer = null;            // 条件选股轮询定时器
 const FIND_SIMILAR_CAT = '以股选股';
 const FS_CONFIG = {
   'find_ma5_shape_similar.py': {
-    title: '5日均线+成交量节奏相似选股',
+    title: '5日均线相似选股',
     params: [
       { key: 'target', label: '模板股票代码', type: 'text', required: true, placeholder: '如 688213.SH' },
       { key: 'start', label: '开始日期', type: 'date', required: true },
@@ -479,17 +481,17 @@ const FS_CONFIG = {
     ],
   },
   'find_dtw_vol_price_similar.py': {
-    title: '量价形态相似选股',
+    title: 'DTW量价形态相似选股',
     params: [
-      { key: 'code', label: '模板股票代码', type: 'text', default: '605111.SH' },
+      { key: 'code', label: '模板股票（代码/名称）', type: 'text', default: '605111.SH' },
       { key: 'start', label: '模板起始日', type: 'date' },
       { key: 'end', label: '模板结束日', type: 'date' },
       { key: 'min_score', label: '相似度阈值', type: 'number', step: '0.01', default: 0.70 },
     ],
   },
-  // 量价特征余弦高相似策略：默认最近 30 个交易日、相似度阈值 0.75
+  // 余弦量价特征相似选股：默认最近 30 个交易日、相似度阈值 0.75
   'find_cosine_vol_price_similar.py': {
-    title: '量价特征余弦高相似策略',
+    title: '余弦量价特征相似选股',
     days: 30,
     params: [
       { key: 'target', label: '目标股票代码或名称', type: 'text', required: true, placeholder: '如 688213.SH 或 思特威' },
@@ -897,6 +899,40 @@ function startFindSimilarPolling(script) {
 let _fsResult = null;   // {title, template, rows:[{ts_code,stock_name,strategy}]}，以股选股卡片的结果数据
 let _fsDbRows = [];     // 以股选股卡片的 DB 历史结果（最近有数据日期），_fsResult 为空时展示
 
+// ---- 以股选股：按策略名称筛选 ----
+let _fsStrategyFilter = '';   // 空 = 全部策略
+
+// DB 历史行的 strategy 可能是逗号串，拆分后用于匹配与下拉选项
+function fsRowStrategies(r) {
+  return String((r && r.strategy) || '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+function fsFilteredRows() {
+  const src = (_fsResult ? _fsResult.rows : _fsDbRows) || [];
+  if (!_fsStrategyFilter) return src;
+  return src.filter(r => fsRowStrategies(r).indexOf(_fsStrategyFilter) >= 0);
+}
+
+// 下拉选项随当前结果集刷新；已选策略在新结果中不存在时回退到「全部策略」
+function refreshFsStrategyOptions() {
+  const sel = document.getElementById('fsStrategyFilter');
+  if (!sel) return;
+  const names = new Set();
+  ((_fsResult ? _fsResult.rows : _fsDbRows) || [])
+    .forEach(r => fsRowStrategies(r).forEach(n => names.add(n)));
+  sel.innerHTML = '<option value="">全部策略</option>'
+    + [...names].sort().map(n => `<option value="${attrEsc(n)}">${attrEsc(n)}</option>`).join('');
+  if (_fsStrategyFilter && !names.has(_fsStrategyFilter)) _fsStrategyFilter = '';
+  sel.value = _fsStrategyFilter;
+}
+
+function onFsStrategyFilterChange(v) {
+  _fsStrategyFilter = v || '';
+  currentPage = 1;
+  syncResultView();   // 同步横幅计数
+  render();
+}
+
 function todayCompact() {
   const d = new Date();
   const p = n => String(n).padStart(2, '0');
@@ -916,15 +952,18 @@ function syncResultView() {
   // 以股选股卡片：隐藏策略/日期/查询/重置，保留以股选股专属下载CSV与加入我的股票池
   bar.classList.add('fs-mode');
   el.style.display = 'flex';
+  refreshFsStrategyOptions();
+  const shown = fsFilteredRows();
+  const filterTip = _fsStrategyFilter ? `，策略筛选：${attrEsc(_fsStrategyFilter)}` : '';
   if (_fsResult) {
       el.innerHTML = `<span>📌 <b>${attrEsc(_fsResult.title)}</b> 的相似股票结果`
       + (_fsResult.template ? `（模板：${attrEsc(_fsResult.template)}）` : '')
-      + `，共 ${_fsResult.rows.length} 只（含模板）`
-      + (_fsResult.rows.length ? '' : '（无符合条件的股票）')
+      + `，共 ${shown.length} 只（含模板）${filterTip}`
+      + (shown.length ? '' : '（无符合条件的股票）')
       + `</span>`;
   } else if (_fsDbRows.length) {
     const dt = _fsDbRows[0].selected_date || '';
-    el.innerHTML = `<span>📋 以股选股历史结果（${dt}），共 ${_fsDbRows.length} 条记录</span>`;
+    el.innerHTML = `<span>📋 以股选股历史结果（${dt}），共 ${shown.length} 条记录${filterTip}</span>`;
   } else {
     el.innerHTML = '<span>👆 勾选一个以股选股策略并点击「查询相似股票」，结果将展示在这里</span>';
   }
@@ -1012,18 +1051,25 @@ async function queryFs() {
     // 1. 取以股选股分类下最近有数据的交易日
     const lr = await fetch('/api/results_latest_date?category=find_similar').then(r => r.json());
     const ld = lr.latest_date;
-    if (!ld) { _fsDbRows = []; render(); return; }
+    if (!ld) { _fsDbRows = []; syncResultView(); render(); return; }
     // 2. 拉取该日期的以股选股结果
     const d = await fetch('/api/results?category=find_similar&start=' + ld + '&end=' + ld)
       .then(r => r.json());
-    if (d.error) { _fsDbRows = []; render(); return; }
-    _fsDbRows = d.rows || [];
+    if (d.error) { _fsDbRows = []; syncResultView(); render(); return; }
+    _fsDbRows = (d.rows || []).map(r => ({
+      ...r,
+      // 历史记录的相似度列来自 DB 的 similarity 字段（仅相似选股策略有值）
+      score: (r.similarity === null || r.similarity === undefined) ? null : Number(r.similarity),
+      // 行业分类在 DB 中为 JSON 字符串数组，表格展示用「、」连接
+      industry: Array.isArray(r.industry) ? r.industry.join('、') : (r.industry || ''),
+    }));
     _fsResult = null;        // queryFs 加载的是 DB 历史结果，清空实时结果
     currentPage = 1;
     resetSSS();
     // 重新查询后清除固定状态（结果已刷新）
     clearFixFs();
     setFixFsUI(false);
+    syncResultView();   // 刷新横幅与「策略名称」下拉选项
     render();
   } catch (e) { /* 忽略，保持空列表 */ }
 }
@@ -1078,7 +1124,7 @@ async function downloadCsv() {
 // ---- 以股选股结果导出CSV：列格式与下载CSV(条件选股)一致，仅股票代码+股票名称 ----
 // 文件名格式：登录账号_策略名称_日期后缀.csv
 async function downloadFsCsv() {
-  const srcRows = _fsResult ? _fsResult.rows : _fsDbRows;
+  const srcRows = fsFilteredRows();
   if (!srcRows || !srcRows.length) { alert('当前没有可下载的以股选股结果'); return; }
   const btn = document.getElementById('fsDownloadBtn');
   btn.disabled = true; btn.textContent = '生成中…';
@@ -1204,7 +1250,7 @@ function render() {
   // 结果列表随卡片独立：以股选股卡片展示相似股票（未执行则为空），条件选股卡片展示策略选股结果
   let rows;
   if (_activeCat === FIND_SIMILAR_CAT) {
-    rows = fsSortedRows(_fsResult ? _fsResult.rows : _fsDbRows);
+    rows = fsSortedRows(fsFilteredRows());
   } else {
     rows = sortedRows();
   }

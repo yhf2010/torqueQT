@@ -19,9 +19,8 @@
 成对比较模块完全一致。
 
 输出：
-  - CSV「{模板代码}.csv」（csv.writer + utf-8-sig）
-  - 文件夹「5日均线相似度+结束日后缀」
-  - 选股结果写 strategy_selected_stock_daily_t（便于回测）
+  - 控制台打印相似度排名（模板置顶）
+  - 选股结果写 strategy_selected_stock_daily_t（含相似度、行业分类，便于回测）
 
 用法：
   python3 find_ma5_shape_similar.py 688213.SH --start 20260101 --end 20260630 --top 10
@@ -33,9 +32,7 @@
 """
 
 import argparse
-import csv
 import os
-import shutil
 import sys
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
@@ -60,7 +57,7 @@ MA30 = 30                           # 中期均线周期（MA30 相似度）
 VOL_MA = vrm.DEFAULT_MA             # 量比/对数Z分滚动窗口 20
 DEFAULT_TOP_N = 10
 
-STRATEGY_NAME = '5日均线相似度选股策略'
+STRATEGY_NAME = '5日均线相似选股'
 
 
 # ---------- 数据读取（全市场面板，一次取数含预热段） ----------
@@ -346,42 +343,6 @@ def find_similar_ma5(template_code: str,
     return top
 
 
-# ---------- CSV 输出 ----------
-
-def get_folder_name(end_date: str) -> str:
-    return f"5日均线相似度{end_date}"
-
-
-def get_folder_path(end_date: str) -> str:
-    """新建（已存在的删除重建）5日均线相似度+结束日后缀文件夹，返回路径。"""
-    folder_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               get_folder_name(end_date))
-    if os.path.exists(folder_path):
-        shutil.rmtree(folder_path)
-        print(f"🗑️ 已删除旧文件夹: {get_folder_name(end_date)}")
-    os.makedirs(folder_path)
-    print(f"📁 创建文件夹: {get_folder_name(end_date)}")
-    return folder_path
-
-
-def generate_csv_file(stocks: List[Dict[str, object]], folder_path: str,
-                      template_code: str) -> str:
-    """CSV 以模板股票命名，utf-8-sig，首行为模板（相似度1.0），其后为候选排名。"""
-    csv_path = os.path.join(folder_path, f"{template_code}.csv")
-    with open(csv_path, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.writer(f)
-        writer.writerow(["股票代码", "股票名称", "综合相似度",
-                         "5日均线相似度", "30日均线相似度", "成交量节奏相似度",
-                         "共同交易日", "是否模板"])
-        for s in stocks:
-            writer.writerow([s["ts_code"], s["stock_name"], s["score"],
-                             s["ma5_score"], s["ma30_score"], s["volume_score"],
-                             s["overlap_days"],
-                             "是" if s.get("is_template") else ""])
-    print(f"✅ CSV文件已生成（{len(stocks)}只，含模板）: {csv_path}")
-    return csv_path
-
-
 # ---------- 主入口 ----------
 
 def main() -> None:
@@ -424,25 +385,22 @@ def main() -> None:
         return
 
     end_date = _norm_date(args.end)
-    folder_path = get_folder_path(end_date)
-    csv_path = generate_csv_file(top_stocks, folder_path, args.template.upper().strip())
 
-    # 选股结果入库（便于回测，与 CSV 内容一致）
+    # 选股结果入库（便于回测）
     record_selected_stocks(STRATEGY_NAME,
-                           [{"ts_code": s["ts_code"], "selected": 1}
+                           [{"ts_code": s["ts_code"], "selected": 1,
+                             "similarity": s["score"]}
                             for s in top_stocks], end_date)
 
     print("\n" + "=" * 80)
-    print("🎉 5日均线+成交量节奏相似度选股完成！")
-    print(f"📁 文件夹路径: {folder_path}")
-    print(f"📄 CSV路径: {csv_path}")
+    print("🎉 5日均线相似选股完成！")
     print("=" * 80)
 
-    print(f"\n🔥 模板置顶 + 综合相似度排名前{args.top}候选（降序）：")
+    print(f"\n🔥 模板置顶 + 相似度排名前{args.top}候选（降序）：")
     for i, s in enumerate(top_stocks, 1):
         tag = " [模板]" if s.get("is_template") else ""
         print(f"{i:>2}. {s['ts_code']:<11} {s['stock_name']:<9} "
-              f"综合={s['score']:.4f} (MA5={s['ma5_score']:.3f} "
+              f"相似度={s['score']:.4f} (MA5={s['ma5_score']:.3f} "
               f"MA30={s['ma30_score']:.3f} 量能={s['volume_score']:.3f}) "
               f"共同={s['overlap_days']}天{tag}")
 

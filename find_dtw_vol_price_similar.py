@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-选股策略：量价形态相似选股策略
+选股策略：DTW量价形态相似选股
 
 以 605111.SH 在 20260127 ~ 20260615（共90个交易日）的交易数据为模板，
 从 stock_daily_t 表扫描全市场股票近 180 个交易日的走势，
@@ -28,15 +28,16 @@
   - 综合相似度 >= MIN_SCORE
 
 输出：
-  - 文件夹「量价相似+当日日期后缀」（已存在则复用）
-  - CSV「量价相似.csv」（csv.writer + utf-8-sig）
+  - 控制台打印相似度排名（目标股票置顶）
+  - 选股结果写入 strategy_selected_stock_daily_t（含相似度、行业分类）
 使用方式：
 python find_dtw_vol_price_similar.py --code 300207.SZ --start 20260722 --end 20260911 [--min-score 0.7]
+python find_dtw_vol_price_similar.py --code 三一重工 --start 20260722 --end 20260911
+（--code 可填 6 位代码、带后缀代码或股票名称）
 """
 
 import os
 import sys
-import csv
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -45,6 +46,7 @@ import tushare as ts
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_insert_strategy_selected_record import record_selected_stocks
+from module_cosine_vol_price_similar import resolve_target
 
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
@@ -147,21 +149,6 @@ def get_last_n_trade_dates(target_date, n):
     return opens
 
 
-def get_folder_name():
-    return f"量价相似{get_target_date()}"
-
-
-def get_folder_path():
-    folder_name = get_folder_name()
-    folder_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), folder_name)
-    if not os.path.exists(folder_path):
-        os.makedirs(folder_path)
-        print(f"📁 创建文件夹: {folder_name}")
-    else:
-        print(f"📁 文件夹已存在: {folder_name}")
-    return folder_path
-
-
 def normalize_series(series):
     """MinMax 归一化到 [0,1]；常数序列返回全 0.5，消除量纲只保留形态。"""
     arr = np.array(series, dtype=float)
@@ -217,6 +204,24 @@ def window_similarity(tpl_ma, tpl_vol, ma_seq, vol_seq):
 
 
 # ---------- 数据读取 ----------
+
+def resolve_template_code(value):
+    """把模板股票输入解析为 (ts_code, stock_name, industry)。
+
+    支持：带后缀代码（300207.SZ）、6位代码（300207）、股票名称（三一重工）。
+    名称匹配到多只股票时抛 ValueError 并列出候选。
+    """
+    key = (value or '').strip()
+    if not key:
+        raise ValueError('缺少模板股票代码或名称（--code）')
+    conn = get_mysql_connection()
+    if not conn:
+        raise RuntimeError('数据库连接失败')
+    try:
+        ts_code, stock_name, industry = resolve_target(key, conn)
+    finally:
+        close_connection(conn)
+    return ts_code, stock_name, industry
 
 def load_template(template_code=TEMPLATE_CODE,
                   template_start=TEMPLATE_START,
@@ -435,26 +440,9 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
     return result
 
 
-def generate_csv(stocks, folder_path, template_code):
-    csv_path = os.path.join(folder_path, f"{template_code}.csv")
-    top = stocks[:TOP_N]
-    with open(csv_path, 'w', newline='', encoding='utf-8-sig') as f:
-        writer = csv.writer(f)
-        writer.writerow(['股票代码', '综合相似度', 'MA5相似度', '成交量相似度',
-                         '形态起始日', '形态结束日', '多头结构', '总市值(万)', '最新收盘'])
-        for s in top:
-            writer.writerow([
-                s['ts_code'], s['score'], s['sim_ma'], s['sim_vol'],
-                s['win_start'], s['win_end'], '是' if s['bullish'] else '否(惩罚)',
-                f"{s['total_mv']:.0f}", s['close'],
-            ])
-    print(f"✅ CSV已生成（Top {len(top)}）: {csv_path}")
-    return csv_path
-
-
 # ---------- 选股结果入库（便于回测） ----------
 
-STRATEGY_NAME = '量价形态相似选股策略'
+STRATEGY_NAME = 'DTW量价形态相似选股'
 
 
 # ---------- 主入口 ----------
@@ -464,7 +452,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description='量价形态相似选股（模板 + 滑动窗口DTW）')
     parser.add_argument('--code', default=TEMPLATE_CODE,
-                        help=f'模板股票代码，默认{TEMPLATE_CODE}')
+                        help=f'模板股票代码或名称（300207.SZ / 300207 / 三一重工），默认{TEMPLATE_CODE}')
     parser.add_argument('--start', default=TEMPLATE_START,
                         help=f'模板起始日YYYYMMDD，默认{TEMPLATE_START}')
     parser.add_argument('--end', default=TEMPLATE_END,
@@ -473,13 +461,19 @@ def main():
                         help=f'综合相似度阈值，默认{MIN_SCORE}')
     args = parser.parse_args()
 
-    template_code = args.code.upper().strip()
     template_start, template_end = args.start, args.end
     MIN_SCORE = args.min_score
 
+    # 模板股票支持代码或名称
+    try:
+        template_code, template_name, template_industry = resolve_template_code(args.code)
+    except (ValueError, RuntimeError) as e:
+        print(f"❌ {e}")
+        return
+
     target_date = get_target_date()
     print("=" * 80)
-    print(f"🔍 量价形态相似选股 — 模板 {template_code} {template_start}~{template_end}")
+    print(f"🔍 量价形态相似选股 — 目标股票 {template_code} {template_name} {template_start}~{template_end}")
     print("=" * 80)
 
     # 1. 加载模板
@@ -496,32 +490,29 @@ def main():
         print("❌ 未获取到候选数据，退出")
         return
 
-    # 3. 滑动窗口扫描
-    result = scan_stocks(data, tpl_ma, tpl_vol, seq_len, end_date, template_code)
+    # 3. 滑动窗口扫描（模板股票自身不参与排名，结果列表首行固定展示目标股票）
+    result = [r for r in scan_stocks(data, tpl_ma, tpl_vol, seq_len, end_date, template_code)
+              if r['ts_code'] != template_code]
 
-    if not result:
-        print(f"\n⚠️ 没有综合相似度 >= {MIN_SCORE} 的股票，不生成文件")
-        return
+    # 4. 选股结果入库（存在相似股票时写入，便于回测）
+    if result:
+        record_selected_stocks(STRATEGY_NAME,
+                               [{'ts_code': s['ts_code'], 'selected': 1,
+                                 'similarity': s['score']}
+                                for s in result[:TOP_N]], end_date)
 
-    # 4. 输出
-    folder_path = get_folder_path()
-    csv_path = generate_csv(result, folder_path, template_code)
+        print("\n" + "=" * 80)
+        print("🎉 DTW量价形态相似选股完成！")
+        print("=" * 80)
+    else:
+        print(f"\n⚠️ 没有综合相似度 >= {MIN_SCORE} 的其他股票，未写入选股结果")
 
-    # 选股结果入库（便于回测，与CSV内容一致取Top N）
-    record_selected_stocks(STRATEGY_NAME,
-                           [{'ts_code': s['ts_code'], 'selected': 1}
-                            for s in result[:TOP_N]], end_date)
-
-    print("\n" + "=" * 80)
-    print("🎉 量价形态相似选股完成！")
-    print(f"📁 {folder_path}")
-    print(f"📄 {csv_path}")
-    print("=" * 80)
-
-    print(f"\n🔥 相似度排名前{min(TOP_N, len(result))}：")
-    for i, s in enumerate(result[:TOP_N], 1):
+    # 5. 相似度排名：第一行固定为目标股票（相似度 1.0000），其余按相似度降序
+    print(f"\n🔥 相似度排名前{min(TOP_N, len(result)) + 1}：")
+    print(f"  1. {template_code:<11} {template_name} 行业={template_industry or '-'} 相似度=1.0000")
+    for i, s in enumerate(result[:TOP_N], 2):
         mv_yi = s['total_mv'] / 10000
-        print(f"{i:>2}. {s['ts_code']:<11} 综合={s['score']:.4f} "
+        print(f"{i:>3}. {s['ts_code']:<11} 相似度={s['score']:.4f} "
               f"(MA5={s['sim_ma']:.3f} 量={s['sim_vol']:.3f}) "
               f"形态={s['win_start']}~{s['win_end']} "
               f"多头={'是' if s['bullish'] else '否'} 市值={mv_yi:.0f}亿")

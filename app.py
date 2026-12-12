@@ -232,7 +232,7 @@ def login_page():
     data = request.get_json(silent=True) or {}
     account = (data.get('account') or '').strip()
     password = data.get('password') or ''
-    from controller_auth import verify_user, update_login_status
+    from calc_user_login import verify_user, update_login_status
     result = verify_user(account, password)
     if result.get('ok'):
         session.permanent = True
@@ -248,7 +248,7 @@ def logout():
     """退出登录：清除 session 并重定向到登录页。"""
     account = session.get('account')
     if account:
-        from controller_auth import update_login_status
+        from calc_user_login import update_login_status
         update_login_status(account, online=False)
     session.clear()
     return redirect(url_for('login_page'))
@@ -493,13 +493,13 @@ def strategy_analysis_page():
 def api_my_stocks():
     """查询用户股票池中所有股票的区间收益指标。
 
-    仅做请求转发与响应，业务逻辑由 controller_my_stocks.get_account_stocks() 封装。
+    仅做请求转发与响应，业务逻辑由 calc_my_stock.get_account_stocks() 封装。
     """
     account = (session.get('account') or '').strip()
     if not account:
         return jsonify({'error': '未登录'}), 401
 
-    from controller_my_stocks import get_account_stocks
+    from calc_my_stock import get_account_stocks
     result = get_account_stocks(account)
 
     if 'error' in result:
@@ -523,7 +523,7 @@ def api_my_stocks_check():
 def api_my_stocks_add():
     """批量将股票加入用户股票池。
 
-    仅做请求转发与响应，业务逻辑由 controller_my_stocks.add_to_my_stocks() 封装。
+    仅做请求转发与响应，业务逻辑由 calc_my_stock.add_to_my_stocks() 封装。
 
     请求体：{account: 'luckboy', stocks: [{ts_code, stock_name, selected_date, strategy_name}, ...]}
     """
@@ -533,7 +533,7 @@ def api_my_stocks_add():
         return jsonify({'error': '未登录'}), 401
     stocks = data.get('stocks') or []
 
-    from controller_my_stocks import add_to_my_stocks
+    from calc_my_stock import add_to_my_stocks
     result = add_to_my_stocks(account, stocks)
 
     if 'error' in result:
@@ -553,7 +553,7 @@ def api_my_stocks_remove():
         return jsonify({'error': '未登录'}), 401
     ts_codes = data.get('ts_codes') or []
 
-    from controller_my_stocks import remove_from_my_stocks
+    from calc_my_stock import remove_from_my_stocks
     result = remove_from_my_stocks(account, ts_codes)
 
     if 'error' in result:
@@ -1099,13 +1099,13 @@ def api_stock_data_monitor():
 
 @app.route('/mri')
 def mri_dashboard():
-    """A股大盘风险指数（MRI 实时仪表盘），由 report_market_risk_index.py 生成。"""
+    """A股大盘风险指数（MRI 实时仪表盘），由 report_market_risk_metrix.py 生成。"""
     path = os.path.join(PAGE_DIR, 'A股大盘风险指数MRI.html')
     if not os.path.exists(path):
         return ('<!DOCTYPE html><meta charset="utf-8">'
                 '<title>MRI 仪表盘未生成</title><body style="font-family:sans-serif;padding:40px">'
                 '<h2>MRI 实时仪表盘尚未生成</h2>'
-                '<p>请先运行 <code>python report_market_risk_index.py</code> 生成报告。</p>'
+                '<p>请先运行 <code>python report_market_risk_metrix.py</code> 生成报告。</p>'
                 '<p><a href="/">返回首页</a></p></body>'), 404
     return send_from_directory(PAGE_DIR, 'A股大盘风险指数MRI.html')
 
@@ -1124,18 +1124,18 @@ def mri_framework():
 
 @app.route('/market-overview')
 def market_overview():
-    """大盘指标概览页（15 指标仪表盘），由 report_market_overview_metricx.py 生成。"""
+    """大盘指标概览页（15 指标仪表盘），由 report_market_overview_metrix.py 生成。"""
     path = os.path.join(PAGE_DIR, '大盘指标概览.html')
     if not os.path.exists(path):
         return ('<!DOCTYPE html><meta charset="utf-8">'
                 '<title>大盘指标概览未生成</title><body style="font-family:sans-serif;padding:40px">'
                 '<h2>大盘指标概览页面尚未生成</h2>'
-                '<p>请先运行 <code>python report_market_overview_metricx.py</code> 生成数据。</p>'
+                '<p>请先运行 <code>python report_market_overview_metrix.py</code> 生成数据。</p>'
                 '<p><a href="/">返回首页</a></p></body>'), 404
     return send_from_directory(PAGE_DIR, '大盘指标概览.html')
 
 
-# 头部核心指数概览 / 核心宽基ETF成交额口径（与 report_market_overview_metricx.py 保持一致）
+# 头部核心指数概览 / 核心宽基ETF成交额口径（与 report_market_overview_metrix.py 保持一致）
 _OVERVIEW_INDEX_NAMES = [('000001.SH', '上证指数'), ('000688.SH', '科创50'),
                          ('399006.SZ', '创业板指'), ('000985.CSI', '中证全指')]
 _OVERVIEW_ETF_CATEGORIES = [('000016.SH', '上证50ETF'), ('000300.SH', '沪深300ETF'),
@@ -1275,12 +1275,12 @@ def api_market_overview_metrics():
 def api_market_overview_charts():
     """返回大盘指标概览页走势图数据：basis（期现差 IF/IC/IM）+ rzrq（融资融券时序）。
 
-    数据来源：report_market_overview_metricx.py 写入的 market_overview_metrics.json，
+    数据来源：report_market_overview_metrix.py 写入的 market_overview_metrics.json，
     不再依赖旧的 market_overall_data.json / report_market_overall_html.py。
     """
     path = os.path.join(PAGE_DIR, 'market_overview_metrics.json')
     if not os.path.exists(path):
-        return jsonify({'error': '数据尚未生成，请先运行 report_market_overview_metricx.py'}), 404
+        return jsonify({'error': '数据尚未生成，请先运行 report_market_overview_metrix.py'}), 404
     with open(path, encoding='utf-8') as f:
         data = json.load(f)
     return jsonify({
@@ -1289,7 +1289,7 @@ def api_market_overview_charts():
     })
 
 
-# 头部指数概览支持K线查询的指数白名单（与 report_market_overview_metricx.INDEX_OVERVIEW_CODES 一致）
+# 头部指数概览支持K线查询的指数白名单（与 report_market_overview_metrix.INDEX_OVERVIEW_CODES 一致）
 _INDEX_KLINE_WHITELIST = {'000001.SH', '000688.SH', '399006.SZ', '000985.CSI'}
 
 
@@ -1339,7 +1339,7 @@ def api_market_overview_index_kline():
     })
 
 
-# 核心宽基ETF类别（与 report_market_overview_metricx.ETF_INDEX_CATEGORIES 一致）
+# 核心宽基ETF类别（与 report_market_overview_metrix.ETF_INDEX_CATEGORIES 一致）
 _ETF_TREND_CATEGORIES = {'000016.SH', '000300.SH', '000905.SH', '000688.SH', '399006.SZ'}
 _ETF_MIN_AMOUNT_QIAN = 10.0 * 100000   # 单只ETF当日成交额下限：10亿元 → 千元
 
@@ -1768,8 +1768,8 @@ def api_market_overview_metric_history():
     })
 
 
-# 大盘指标概览刷新（后台运行 report_market_overview_metricx.py）
-_MARKET_OVERVIEW_SCRIPT = 'report_market_overview_metricx.py'
+# 大盘指标概览刷新（后台运行 report_market_overview_metrix.py）
+_MARKET_OVERVIEW_SCRIPT = 'report_market_overview_metrix.py'
 _market_overview_state = {'status': 'idle'}
 _market_overview_lock = threading.Lock()
 
@@ -1786,7 +1786,7 @@ def _reap_market_overview_process(proc, started):
 
 @app.route('/api/market_overview_refresh', methods=['POST'])
 def api_market_overview_refresh():
-    """立即刷新大盘指标体系：后台运行 report_market_overview_metricx.py 重算数据。"""
+    """立即刷新大盘指标体系：后台运行 report_market_overview_metrix.py 重算数据。"""
     with _market_overview_lock:
         if _market_overview_state.get('status') == 'running':
             return jsonify({'error': '数据正在计算中，请勿重复触发',
@@ -1815,7 +1815,7 @@ def api_market_overview_refresh_status():
 
 @app.route('/api/mri_data')
 def api_mri_data():
-    """返回 MRI 风险指数数据 JSON（由 report_market_risk_index.py 生成到 pages/mri_data.json）。"""
+    """返回 MRI 风险指数数据 JSON（由 report_market_risk_metrix.py 生成到 pages/mri_data.json）。"""
     path = os.path.join(PAGE_DIR, 'mri_data.json')
     if not os.path.exists(path):
         return jsonify({'error': '数据尚未生成，请先点击「重新生成报告」'}), 404
@@ -1824,7 +1824,7 @@ def api_mri_data():
 
 
 # MRI 报告重新生成（单任务，复用手动执行状态管理）
-_MRI_SCRIPT = 'report_market_risk_index.py'
+_MRI_SCRIPT = 'report_market_risk_metrix.py'
 _mri_state = {'status': 'idle'}  # idle | running | success | failed
 _mri_lock = threading.Lock()
 
@@ -1840,7 +1840,7 @@ def _reap_mri_process(proc, started):
 
 @app.route('/api/mri_regenerate', methods=['POST'])
 def api_mri_regenerate():
-    """后台重新生成 MRI 报告（运行 report_market_risk_index.py）。"""
+    """后台重新生成 MRI 报告（运行 report_market_risk_metrix.py）。"""
     with _mri_lock:
         if _mri_state.get('status') == 'running':
             return jsonify({'error': '报告正在生成中，请勿重复触发',
@@ -2786,7 +2786,7 @@ def api_strategies():
 def api_strategy_analysis():
     """各策略 10 日算术平均涨幅（用于策略结果分析柱状图）。
 
-    数据来源：strategy_result_analysis_t 表（由 calc_strategy_result_analysis.py 计算写入）。
+    数据来源：strategy_result_analysis_t 表（由 calc_strategy_selected_stock_daily.py 计算写入）。
     返回：{strategies: [{strategy, avg_gain_10d, stock_count, latest_trade_date}, ...]}，
           按 avg_gain_10d 降序。
     """
@@ -3417,7 +3417,7 @@ def api_results():
     category = request.args.get('category', '').strip()
 
     sql = """
-        SELECT ts_code, stock_name, selected_date, strategy, selected,
+        SELECT ts_code, stock_name, selected_date, strategy, selected, similarity, industry,
                max_gain_10d, max_down_10d, max_gain_20d, max_down_20d,
                sse_index_same_inc, chinext_index_same_inc
         FROM strategy_selected_stock_daily_t
@@ -3458,6 +3458,15 @@ def api_results():
                   'sse_index_same_inc', 'chinext_index_same_inc'):
             if r[k] is not None:
                 r[k] = float(r[k])
+        # industry 以 JSON 字符串数组存储，接口统一返回列表
+        ind = r.get('industry')
+        if isinstance(ind, (bytes, bytearray)):
+            ind = ind.decode('utf-8', 'replace')
+        if isinstance(ind, str):
+            try:
+                r['industry'] = json.loads(ind)
+            except (ValueError, TypeError):
+                r['industry'] = [ind] if ind else None
     return jsonify({'rows': rows, 'total': len(rows)})
 
 
@@ -5217,7 +5226,7 @@ def api_find_similar_results():
         m = re.match(r'\d+\.\s+([A-Za-z0-9.]+)', stripped)
         if m:
             code = m.group(1)
-            score_m = re.search(r'相似度=([0-9.]+)', stripped)
+            score_m = re.search(r'(?:相似度|综合|得分|最终)=([0-9.]+)', stripped)
             ind_m = re.search(r'行业=(\S+)', stripped)
             stocks.append(code)
             stock_rows.append({
@@ -5657,7 +5666,7 @@ if __name__ == '__main__':
     _pid_fd.flush()
     print(f'🔒 Flask 单实例锁已获取（PID={os.getpid()}, lock={_PID_FILE}）')
 
-    from controller_auth import init_user_table
+    from calc_user_login import init_user_table
     init_user_table()   # 建表并初始化默认账号
     # threaded：智能分析报告需串行调用多个数据源（数十秒），多线程避免阻塞其他页面
     app.run(host=os.environ.get('APP_HOST', '127.0.0.1'),

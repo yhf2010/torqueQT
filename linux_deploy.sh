@@ -214,10 +214,10 @@ ok "数据库 ${MYSQL_DB_NAME} 就绪"
 # ============================ 5. 同步数据表结构 ============================
 echo
 log "==================== 步骤 5/8: 同步数据表结构 ===================="
-DDL_FILE="${INSTALL_DIR}/stock_db_SQL/stock_daily_db_ddl.sql"
+DDL_FILE="${INSTALL_DIR}/init_stock_daily_db/stock_daily_db_ddl.sql"
 if [[ ! -f "${DDL_FILE}" ]]; then
     err "DDL 文件不存在: ${DDL_FILE}"
-    err "请确认 stock_db_SQL/stock_daily_db_ddl.sql 在项目中"
+    err "请确认 init_stock_daily_db/stock_daily_db_ddl.sql 在项目中"
     exit 1
 fi
 
@@ -266,7 +266,7 @@ print('[schema] 解析 %d 张表：新建 %d 张，补字段 %d 个' % (len(bloc
 PYEOF
 ok "数据表结构同步完成"
 
-# 初始化登录用户表 user_login_t（与 controller_auth.py 一致，并创建默认账号 luckboy）
+# 初始化登录用户表 user_login_t（与 calc_user_login.py 一致，并创建默认账号 luckboy）
 log "初始化登录用户表 user_login_t（默认账号 luckboy/luckboy123）..."
 DEFAULT_PWD_HASH="$(printf 'luckboy123' | sha256sum | awk '{print $1}')"
 "${MYSQL_CMD[@]}" "${MYSQL_DB_NAME}" <<EOF

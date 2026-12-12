@@ -17,6 +17,10 @@
      未传时按 ts_code 从 stock_info_t 表自动解析；历史缺失名称会在迁移时回填。
   5. max_gain_10d / max_down_10d / max_down_20d / max_gain_20d 字段预留
      （回测程序 backtest_strategy_results.py 另行回填），本模块不计算。
+  6. similarity 为相似选股类策略（余弦/DTW/5日均线相似）的相似度因子：
+     rows 中传 'similarity' 即写入；不传或为 None 时保留表中已有值。
+  7. industry 为行业分类（JSON 字符串数组）：rows 中传 'industry'（字符串或列表）
+     优先，否则按 ts_code 从 stock_info_t 解析；为空时保留表中已有值。
 
 用法：
   from module_insert_strategy_selected_record import record_selected_stocks
@@ -25,6 +29,7 @@
                          '20260914')
 """
 
+import json
 import sys
 import os
 
@@ -40,6 +45,8 @@ CREATE_TABLE_SQL = """
       compute_date VARCHAR(8) NULL COMMENT '结果回填日期(回填10日涨跌幅和同期指数涨幅指标的日期)',
       strategy VARCHAR(128) NOT NULL COMMENT '选股策略，多个用逗号分隔(如2wave_daily,2wave_w23)',
       selected TINYINT NOT NULL DEFAULT 1 COMMENT '是否被选中(0:否,1:是)，任一策略选中即为1',
+      similarity FLOAT NULL COMMENT '相似度(相似选股策略的相似度因子，非相似策略为空)',
+      industry JSON NULL COMMENT '行业分类(字符串数组，如 ["半导体"])',
       max_gain_10d FLOAT NULL COMMENT '10个交易日中最大涨幅(%)',
       max_down_10d FLOAT NULL COMMENT '10个交易日中最大跌幅(%)',
       max_down_20d FLOAT NULL COMMENT '20个交易日中最大跌幅(%)',
@@ -53,10 +60,11 @@ CREATE_TABLE_SQL = """
 
 # 写入语句：主键冲突时追加策略（逗号分隔，不重复追加），selected 取"任一选中即为1"
 # stock_name：已有值则保留，为空时用本次新值补齐
+# similarity：本次有新值时覆盖，为 NULL 时保留原值（不覆盖其他相似策略写入的值）
 UPSERT_SQL = """
     INSERT INTO strategy_selected_stock_daily_t
-      (ts_code, stock_name, selected_date, strategy, selected)
-    VALUES (%s, %s, %s, %s, %s) AS new
+      (ts_code, stock_name, selected_date, strategy, selected, similarity, industry)
+    VALUES (%s, %s, %s, %s, %s, %s, %s) AS new
     ON DUPLICATE KEY UPDATE
       strategy_selected_stock_daily_t.strategy = IF(
           FIND_IN_SET(new.strategy, strategy_selected_stock_daily_t.strategy) > 0,
@@ -65,7 +73,13 @@ UPSERT_SQL = """
       strategy_selected_stock_daily_t.selected = IF(
           strategy_selected_stock_daily_t.selected = 1, 1, new.selected),
       strategy_selected_stock_daily_t.stock_name = COALESCE(
-          NULLIF(strategy_selected_stock_daily_t.stock_name, ''), new.stock_name)
+          NULLIF(strategy_selected_stock_daily_t.stock_name, ''), new.stock_name),
+      strategy_selected_stock_daily_t.similarity = IF(
+          new.similarity IS NULL,
+          strategy_selected_stock_daily_t.similarity, new.similarity),
+      strategy_selected_stock_daily_t.industry = IF(
+          new.industry IS NULL,
+          strategy_selected_stock_daily_t.industry, new.industry)
 """
 
 # 旧表增量迁移：缺 stock_name 列时 ADD COLUMN（不重建表，保留既有数据）
@@ -95,6 +109,22 @@ BACKFILL_STOCK_NAME_SQL = """
 """
 
 
+# 旧表增量迁移：缺 similarity（相似度）列时 ADD COLUMN
+ENSURE_SIMILARITY_COLUMN_SQL = """
+    SELECT COUNT(*) AS cnt
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'strategy_selected_stock_daily_t'
+      AND COLUMN_NAME = 'similarity'
+"""
+
+ADD_SIMILARITY_COLUMN_SQL = """
+    ALTER TABLE strategy_selected_stock_daily_t
+      ADD COLUMN similarity FLOAT NULL
+      COMMENT '相似度(相似选股策略的相似度因子，非相似策略为空)' AFTER selected
+"""
+
+
 def _ensure_stock_name_column(cursor):
     """旧表结构增量升级：缺 stock_name 列时加列并回填历史记录的股票名称。"""
     cursor.execute(ENSURE_STOCK_NAME_COLUMN_SQL)
@@ -107,6 +137,83 @@ def _ensure_stock_name_column(cursor):
     except Exception as e:
         # stock_info_t 不存在等情况下不阻断主流程，后续写入时仍会按可用来源解析
         print(f"⚠️ 历史股票名称回填跳过: {e}")
+
+
+def _ensure_similarity_column(cursor):
+    """旧表结构增量升级：缺 similarity（相似度）列时加列。"""
+    cursor.execute(ENSURE_SIMILARITY_COLUMN_SQL)
+    if cursor.fetchone()['cnt'] > 0:
+        return
+    cursor.execute(ADD_SIMILARITY_COLUMN_SQL)
+    print("✅ 已新增 similarity 列（相似度因子）")
+
+
+# 旧表增量迁移：缺 industry（行业分类，JSON 字符串数组）列时 ADD COLUMN
+ENSURE_INDUSTRY_COLUMN_SQL = """
+    SELECT COUNT(*) AS cnt
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'strategy_selected_stock_daily_t'
+      AND COLUMN_NAME = 'industry'
+"""
+
+ADD_INDUSTRY_COLUMN_SQL = """
+    ALTER TABLE strategy_selected_stock_daily_t
+      ADD COLUMN industry JSON NULL
+      COMMENT '行业分类(字符串数组，如 ["半导体"])' AFTER similarity
+"""
+
+# 历史数据回填：按 ts_code 从 stock_info_t 匹配行业，存为单元素 JSON 数组
+BACKFILL_INDUSTRY_SQL = """
+    UPDATE strategy_selected_stock_daily_t s
+    JOIN stock_info_t i
+      ON s.ts_code = i.ts_code COLLATE utf8mb4_0900_ai_ci
+    SET s.industry = JSON_ARRAY(i.industry)
+    WHERE s.industry IS NULL AND i.industry IS NOT NULL AND i.industry <> ''
+"""
+
+
+def _ensure_industry_column(cursor):
+    """旧表结构增量升级：缺 industry（行业分类）列时加列并回填历史记录。"""
+    cursor.execute(ENSURE_INDUSTRY_COLUMN_SQL)
+    if cursor.fetchone()['cnt'] > 0:
+        return
+    cursor.execute(ADD_INDUSTRY_COLUMN_SQL)
+    try:
+        cursor.execute(BACKFILL_INDUSTRY_SQL)
+        print(f"✅ 已新增 industry 列并回填历史记录行业 {cursor.rowcount} 条")
+    except Exception as e:
+        print(f"⚠️ 历史行业回填跳过: {e}")
+
+
+def _fetch_industry_map(cursor, ts_codes):
+    """按 ts_code 批量从 stock_info_t 解析行业，返回 {ts_code: industry}。"""
+    industry_map = {}
+    codes = list(dict.fromkeys(c for c in ts_codes if c))
+    if not codes:
+        return industry_map
+    try:
+        placeholders = ','.join(['%s'] * len(codes))
+        cursor.execute(
+            f"SELECT ts_code, industry FROM stock_info_t "
+            f"WHERE ts_code IN ({placeholders})", codes)
+        for row in cursor.fetchall():
+            if row.get('industry'):
+                industry_map[row['ts_code']] = row['industry']
+    except Exception as e:
+        print(f"⚠️ 从 stock_info_t 解析行业失败: {e}")
+    return industry_map
+
+
+def _industry_json(value):
+    """把行业（字符串 / 字符串列表）统一转成 JSON 字符串数组文本；空值返回 None。"""
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple, set)):
+        items = [str(v).strip() for v in value if v and str(v).strip()]
+    else:
+        items = [str(value).strip()] if str(value).strip() else []
+    return json.dumps(items, ensure_ascii=False) if items else None
 
 
 def _fetch_stock_name_map(cursor, ts_codes):
@@ -139,6 +246,8 @@ def record_selected_stocks(strategy, rows, selection_date):
 
     股票名称解析优先级：rows 中显式传入的 'stock_name' > stock_info_t 按
     ts_code 自动解析；两者都没有时该字段写入 NULL。
+    行业解析同理：rows 中 'industry'（字符串或字符串列表）> stock_info_t 自动解析，
+    统一以 JSON 字符串数组写入 industry 字段。
     主键冲突时将该策略追加到 strategy 字段（逗号分隔，已存在不重复追加）。
     """
     if not rows or not strategy or not selection_date:
@@ -151,19 +260,24 @@ def record_selected_stocks(strategy, rows, selection_date):
         with conn.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
             _ensure_stock_name_column(cursor)
+            _ensure_similarity_column(cursor)
+            _ensure_industry_column(cursor)
             # 先清除同策略同交易日的旧记录，避免条件变更后残留
             # 注意：strategy 字段是逗号拼接的多策略名，需用 FIND_IN_SET 匹配包含
             cursor.execute(
                 "DELETE FROM strategy_selected_stock_daily_t "
                 "WHERE selected_date = %s AND FIND_IN_SET(%s, strategy) > 0",
                 (selection_date, strategy))
-            name_map = _fetch_stock_name_map(
-                cursor, [r.get('ts_code') for r in rows])
+            codes = [r.get('ts_code') for r in rows]
+            name_map = _fetch_stock_name_map(cursor, codes)
+            industry_map = _fetch_industry_map(cursor, codes)
             values = [
                 (r['ts_code'],
                  r.get('stock_name') or name_map.get(r['ts_code']),
                  selection_date, strategy,
-                 int(r.get('selected', 1)))
+                 int(r.get('selected', 1)),
+                 None if r.get('similarity') is None else float(r['similarity']),
+                 _industry_json(r.get('industry') or industry_map.get(r['ts_code'])))
                 for r in rows
             ]
             cursor.executemany(UPSERT_SQL, values)

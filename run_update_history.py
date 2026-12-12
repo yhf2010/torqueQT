@@ -102,9 +102,9 @@ def build_steps():
              lambda c: ["--start", c.start_short, "--end", c.end], bucket="short"),
 
         # ── 处理组：数据处理脚本（取最新数据，无区间参数）──────────────────
-        Step("report_market_overview_metricx.py", "大盘概览指标报表",
+        Step("report_market_overview_metrix.py", "大盘概览指标报表",
              lambda c: [], bucket=None),
-        Step("report_industry_heat.py", "行业热度报表",
+        Step("calc_industry_heat_daily.py", "行业热度报表",
              lambda c: [], bucket=None),
         Step("select_newhigh_in_120d.py", "近120日区间突破策略",
              lambda c: [], bucket=None),

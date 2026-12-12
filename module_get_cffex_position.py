@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-cffex_position.py —— 中金所股指期货（IF / IH / IC / IM）多空持仓变化抓取工具
+module_get_cffex_position.py —— 中金所股指期货（IF / IH / IC / IM）多空持仓变化抓取工具
 ================================================================================
 
 数据来源
@@ -50,19 +50,19 @@ T 日结算完成后于当日 16:15 前后公布 T 日数据（非实时）。
 用法
 ----
     # 1) 抓最近可用交易日的四大期指多空持仓汇总
-    python cffex_position.py
+    python module_get_cffex_position.py
 
     # 2) 指定日期 + 品种，打印会员明细
-    python cffex_position.py --date 2026-10-21 --product IF --members
+    python module_get_cffex_position.py --date 2026-10-21 --product IF --members
 
     # 3) 拉一段时间的主力合约多空变化时间序列
-    python cffex_position.py --start 2026-10-01 --end 2026-10-21 --series
+    python module_get_cffex_position.py --start 2026-10-01 --end 2026-10-21 --series
 
     # 4) 导出 Excel（多 sheet）
-    python cffex_position.py --date 2026-10-21 --excel out.xlsx
+    python module_get_cffex_position.py --date 2026-10-21 --excel out.xlsx
 
     # 5) 口径自检：验证官方「比上交易日增减」与逐日持仓量自洽
-    python cffex_position.py --verify --product IF
+    python module_get_cffex_position.py --verify --product IF
 
 依赖：requests、pandas（导出 Excel 另需 openpyxl）
 """
@@ -748,10 +748,10 @@ def build_argparser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "示例：\n"
-            "  python cffex_position.py\n"
-            "  python cffex_position.py --date 2026-10-21 --product IF --members\n"
-            "  python cffex_position.py --start 2026-10-01 --end 2026-10-21 --series\n"
-            "  python cffex_position.py --date 2026-10-21 --excel out.xlsx\n"
+            "  python module_get_cffex_position.py\n"
+            "  python module_get_cffex_position.py --date 2026-10-21 --product IF --members\n"
+            "  python module_get_cffex_position.py --start 2026-10-01 --end 2026-10-21 --series\n"
+            "  python module_get_cffex_position.py --date 2026-10-21 --excel out.xlsx\n"
         ),
     )
     p.add_argument("--date", "-d", help="交易日 YYYYMMDD，默认取最近已发布日")

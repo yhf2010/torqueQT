@@ -19,10 +19,9 @@
 -- Table structure for table `backtest_task_t`
 --
 
-DROP TABLE IF EXISTS `backtest_task_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `backtest_task_t` (
+CREATE TABLE IF NOT EXISTS `backtest_task_t` (
   `task_id` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '任务ID',
   `account` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '提交账号',
   `task_name` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '任务名称 账号-策略_日期范围',
@@ -50,10 +49,9 @@ CREATE TABLE `backtest_task_t` (
 -- Table structure for table `boll_daily_t`
 --
 
-DROP TABLE IF EXISTS `boll_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `boll_daily_t` (
+CREATE TABLE IF NOT EXISTS `boll_daily_t` (
   `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日期',
   `close_qfq` double DEFAULT NULL COMMENT '前复权收盘价(计算输入)',
@@ -70,17 +68,16 @@ CREATE TABLE `boll_daily_t` (
   `calc_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '计算时间',
   PRIMARY KEY (`ts_code`,`trade_date`),
   KEY `idx_date` (`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='股票布林轨日线(基于stock_daily_t自算)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票布林轨日线(基于stock_daily_t自算)';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `cffex_position_daily_t`
 --
 
-DROP TABLE IF EXISTS `cffex_position_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `cffex_position_daily_t` (
+CREATE TABLE IF NOT EXISTS `cffex_position_daily_t` (
   `trading_day` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期YYYYMMDD',
   `instrument` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '合约代码，如IF2611',
   `product` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '品种代码：IF/IH/IC/IM',
@@ -106,10 +103,9 @@ CREATE TABLE `cffex_position_daily_t` (
 -- Table structure for table `chan_pivot_t`
 --
 
-DROP TABLE IF EXISTS `chan_pivot_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `chan_pivot_t` (
+CREATE TABLE IF NOT EXISTS `chan_pivot_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `ts_code` varchar(20) NOT NULL,
   `pivot_seq` int NOT NULL,
@@ -130,17 +126,16 @@ CREATE TABLE `chan_pivot_t` (
   UNIQUE KEY `uk_code_seq` (`ts_code`,`pivot_seq`),
   KEY `idx_code` (`ts_code`),
   KEY `idx_date` (`end_date`)
-) ENGINE=InnoDB AUTO_INCREMENT=23106 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='缠论中枢识别结果';
+) ENGINE=InnoDB AUTO_INCREMENT=23106 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='缠论中枢识别结果';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `em_board_daily_t`
 --
 
-DROP TABLE IF EXISTS `em_board_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `em_board_daily_t` (
+CREATE TABLE IF NOT EXISTS `em_board_daily_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `board_code` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '东财板块代码(BK开头)',
   `board_name` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '板块名称',
@@ -165,10 +160,9 @@ CREATE TABLE `em_board_daily_t` (
 -- Table structure for table `etf_basic_t`
 --
 
-DROP TABLE IF EXISTS `etf_basic_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `etf_basic_t` (
+CREATE TABLE IF NOT EXISTS `etf_basic_t` (
   `ts_code` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ETF代码',
   `csname` varchar(60) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'ETF简称',
   `extname` varchar(60) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT 'ETF扩展简称',
@@ -194,10 +188,9 @@ CREATE TABLE `etf_basic_t` (
 -- Table structure for table `etf_daily_t`
 --
 
-DROP TABLE IF EXISTS `etf_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `etf_daily_t` (
+CREATE TABLE IF NOT EXISTS `etf_daily_t` (
   `ts_code` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ETF代码',
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期',
   `pre_close` decimal(10,4) DEFAULT NULL COMMENT '前收盘价',
@@ -218,10 +211,9 @@ CREATE TABLE `etf_daily_t` (
 -- Table structure for table `etf_line_t`
 --
 
-DROP TABLE IF EXISTS `etf_line_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `etf_line_t` (
+CREATE TABLE IF NOT EXISTS `etf_line_t` (
   `ts_code` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'ETF代码',
   `resistance_levels` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT '压力位列表(JSON数组)',
   `support_levels` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci COMMENT '支撑位列表(JSON数组)',
@@ -237,10 +229,9 @@ CREATE TABLE `etf_line_t` (
 -- Table structure for table `exchange_market_overview_t`
 --
 
-DROP TABLE IF EXISTS `exchange_market_overview_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `exchange_market_overview_t` (
+CREATE TABLE IF NOT EXISTS `exchange_market_overview_t` (
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期YYYYMMDD',
   `exchange` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易所：SSE上交所/SZSE深交所',
   `board_type` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '板块：全市场/主板/科创板/创业板',
@@ -263,10 +254,9 @@ CREATE TABLE `exchange_market_overview_t` (
 -- Table structure for table `index_breadth_daily_t`
 --
 
-DROP TABLE IF EXISTS `index_breadth_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `index_breadth_daily_t` (
+CREATE TABLE IF NOT EXISTS `index_breadth_daily_t` (
   `trade_date` varchar(8) NOT NULL COMMENT '交易日 YYYYMMDD',
   `index_code` varchar(20) NOT NULL COMMENT '指数代码',
   `index_name` varchar(40) DEFAULT NULL COMMENT '指数名称',
@@ -279,17 +269,16 @@ CREATE TABLE `index_breadth_daily_t` (
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`trade_date`,`index_code`),
   KEY `idx_breadth_index_date` (`index_code`,`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `index_daily_t`
 --
 
-DROP TABLE IF EXISTS `index_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `index_daily_t` (
+CREATE TABLE IF NOT EXISTS `index_daily_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `ts_code` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '指数代码',
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期',
@@ -313,10 +302,9 @@ CREATE TABLE `index_daily_t` (
 -- Table structure for table `index_member_t`
 --
 
-DROP TABLE IF EXISTS `index_member_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `index_member_t` (
+CREATE TABLE IF NOT EXISTS `index_member_t` (
   `index_code` varchar(20) NOT NULL COMMENT '指数代码',
   `index_name` varchar(40) DEFAULT NULL COMMENT '指数名称',
   `ts_code` varchar(20) NOT NULL COMMENT '成分股代码',
@@ -325,17 +313,16 @@ CREATE TABLE `index_member_t` (
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`index_code`,`ts_code`),
   KEY `idx_index_member_ts_code` (`ts_code`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `industry_heat_daily_t`
 --
 
-DROP TABLE IF EXISTS `industry_heat_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `industry_heat_daily_t` (
+CREATE TABLE IF NOT EXISTS `industry_heat_daily_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期(YYYYMMDD)',
   `board_name` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '板块名称',
@@ -360,10 +347,9 @@ CREATE TABLE `industry_heat_daily_t` (
 -- Table structure for table `market_overview_metric_daily_t`
 --
 
-DROP TABLE IF EXISTS `market_overview_metric_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `market_overview_metric_daily_t` (
+CREATE TABLE IF NOT EXISTS `market_overview_metric_daily_t` (
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期YYYYMMDD',
   `metric_key` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '指标编号(A1-A4,B1-B7,C1-C4)',
   `metric_group` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '指标分类(短线技术/资金面/估值)',
@@ -382,10 +368,9 @@ CREATE TABLE `market_overview_metric_daily_t` (
 -- Table structure for table `my_stock_t`
 --
 
-DROP TABLE IF EXISTS `my_stock_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `my_stock_t` (
+CREATE TABLE IF NOT EXISTS `my_stock_t` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `account` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '账号',
   `ts_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
@@ -405,10 +390,9 @@ CREATE TABLE `my_stock_t` (
 -- Table structure for table `rzrq_ye_t`
 --
 
-DROP TABLE IF EXISTS `rzrq_ye_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `rzrq_ye_t` (
+CREATE TABLE IF NOT EXISTS `rzrq_ye_t` (
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL,
   `exchange_id` varchar(10) COLLATE utf8mb4_unicode_ci NOT NULL,
   `rzye` decimal(20,2) DEFAULT NULL,
@@ -427,10 +411,9 @@ CREATE TABLE `rzrq_ye_t` (
 -- Table structure for table `stock_daily_basic_info_t`
 --
 
-DROP TABLE IF EXISTS `stock_daily_basic_info_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_daily_basic_info_t` (
+CREATE TABLE IF NOT EXISTS `stock_daily_basic_info_t` (
   `ts_code` varchar(16) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日期',
   `close` double DEFAULT NULL COMMENT '当日收盘价',
@@ -451,17 +434,16 @@ CREATE TABLE `stock_daily_basic_info_t` (
   `circ_mv` double DEFAULT NULL COMMENT '流通市值(万元)',
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`ts_code`,`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='股票每日基本交易指标';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票每日基本交易指标';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `stock_daily_boll_t`
 --
 
-DROP TABLE IF EXISTS `stock_daily_boll_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_daily_boll_t` (
+CREATE TABLE IF NOT EXISTS `stock_daily_boll_t` (
   `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日期',
   `close_qfq` double DEFAULT NULL COMMENT '前复权收盘价(计算输入)',
@@ -478,17 +460,16 @@ CREATE TABLE `stock_daily_boll_t` (
   `calc_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '计算时间',
   PRIMARY KEY (`ts_code`,`trade_date`),
   KEY `idx_date` (`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='股票布林轨日线(基于stock_daily_t自算)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票布林轨日线(基于stock_daily_t自算)';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `stock_daily_factor_t`
 --
 
-DROP TABLE IF EXISTS `stock_daily_factor_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_daily_factor_t` (
+CREATE TABLE IF NOT EXISTS `stock_daily_factor_t` (
   `ts_code` varchar(16) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日期',
   `close` double DEFAULT NULL COMMENT '当日收盘价',
@@ -525,17 +506,16 @@ CREATE TABLE `stock_daily_factor_t` (
   `boll_lower` double DEFAULT NULL COMMENT 'BOLL下轨',
   `cci` double DEFAULT NULL COMMENT 'CCI顺势指标',
   PRIMARY KEY (`ts_code`,`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='股票每日技术面因子';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票每日技术面因子';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `stock_daily_t`
 --
 
-DROP TABLE IF EXISTS `stock_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_daily_t` (
+CREATE TABLE IF NOT EXISTS `stock_daily_t` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日期',
@@ -560,17 +540,16 @@ CREATE TABLE `stock_daily_t` (
   UNIQUE KEY `uk_ts_date` (`ts_code`,`trade_date`),
   KEY `idx_ts_code` (`ts_code`),
   KEY `idx_trade_date` (`trade_date`)
-) ENGINE=InnoDB AUTO_INCREMENT=44002795 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='股票日数据表';
+) ENGINE=InnoDB AUTO_INCREMENT=44002795 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票日数据表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `stock_dfcf_industry_t`
 --
 
-DROP TABLE IF EXISTS `stock_dfcf_industry_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_dfcf_industry_t` (
+CREATE TABLE IF NOT EXISTS `stock_dfcf_industry_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `ts_code` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码(带后缀,如688213.SH)',
   `board_code` varchar(16) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '东财板块代码(BK开头)',
@@ -587,10 +566,9 @@ CREATE TABLE `stock_dfcf_industry_t` (
 -- Table structure for table `stock_top10_sharehold_t`
 --
 
-DROP TABLE IF EXISTS `stock_top10_sharehold_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_top10_sharehold_t` (
+CREATE TABLE IF NOT EXISTS `stock_top10_sharehold_t` (
   `ts_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
   `ann_date` varchar(8) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '公告日期',
   `end_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '报告期',
@@ -613,10 +591,9 @@ CREATE TABLE `stock_top10_sharehold_t` (
 -- Table structure for table `stock_index_daily_t`
 --
 
-DROP TABLE IF EXISTS `stock_index_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_index_daily_t` (
+CREATE TABLE IF NOT EXISTS `stock_index_daily_t` (
   `ts_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL,
   `close` float DEFAULT NULL,
@@ -637,10 +614,9 @@ CREATE TABLE `stock_index_daily_t` (
 -- Table structure for table `stock_index_future_daily_t`
 --
 
-DROP TABLE IF EXISTS `stock_index_future_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_index_future_daily_t` (
+CREATE TABLE IF NOT EXISTS `stock_index_future_daily_t` (
   `ts_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL,
   `pre_close` float DEFAULT NULL,
@@ -663,10 +639,9 @@ CREATE TABLE `stock_index_future_daily_t` (
 -- Table structure for table `stock_index_future_delta_t`
 --
 
-DROP TABLE IF EXISTS `stock_index_future_delta_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_index_future_delta_t` (
+CREATE TABLE IF NOT EXISTS `stock_index_future_delta_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `trade_date` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易日期',
   `idx_fu_avg_before_fu_diff` decimal(10,2) DEFAULT NULL COMMENT '三大指数期前一日现差算术均值',
@@ -682,10 +657,9 @@ CREATE TABLE `stock_index_future_delta_t` (
 -- Table structure for table `stock_info_t`
 --
 
-DROP TABLE IF EXISTS `stock_info_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_info_t` (
+CREATE TABLE IF NOT EXISTS `stock_info_t` (
   `ts_code` varchar(15) COLLATE utf8mb4_unicode_ci NOT NULL,
   `stock_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL,
   `industry` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
@@ -707,10 +681,9 @@ CREATE TABLE `stock_info_t` (
 -- Table structure for table `stock_line_t`
 --
 
-DROP TABLE IF EXISTS `stock_line_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_line_t` (
+CREATE TABLE IF NOT EXISTS `stock_line_t` (
   `ts_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
   `resistance_levels` text COLLATE utf8mb4_unicode_ci COMMENT '压力位列表(JSON数组)',
   `support_levels` text COLLATE utf8mb4_unicode_ci COMMENT '支撑位列表(JSON数组)',
@@ -726,10 +699,9 @@ CREATE TABLE `stock_line_t` (
 -- Table structure for table `stock_monitor_log_t`
 --
 
-DROP TABLE IF EXISTS `stock_monitor_log_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_monitor_log_t` (
+CREATE TABLE IF NOT EXISTS `stock_monitor_log_t` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `rule_id` bigint NOT NULL COMMENT '关联规则ID(stock_monitor_rule_t.id)',
   `account` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '账号(冗余规则创建账号,便于按账号隔离查询)',
@@ -753,10 +725,9 @@ CREATE TABLE `stock_monitor_log_t` (
 -- Table structure for table `stock_monitor_rule_t`
 --
 
-DROP TABLE IF EXISTS `stock_monitor_rule_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_monitor_rule_t` (
+CREATE TABLE IF NOT EXISTS `stock_monitor_rule_t` (
   `id` bigint NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `ts_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码(带交易所后缀,如000400.SZ)',
   `stock_name` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票名称',
@@ -779,10 +750,9 @@ CREATE TABLE `stock_monitor_rule_t` (
 -- Table structure for table `strategy_backtest_result_t`
 --
 
-DROP TABLE IF EXISTS `strategy_backtest_result_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `strategy_backtest_result_t` (
+CREATE TABLE IF NOT EXISTS `strategy_backtest_result_t` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `strategy_name` varchar(128) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '策略名称',
   `strategy_file` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '对应策略py文件名',
@@ -818,10 +788,9 @@ CREATE TABLE `strategy_backtest_result_t` (
 -- Table structure for table `strategy_result_analysis_t`
 --
 
-DROP TABLE IF EXISTS `strategy_result_analysis_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `strategy_result_analysis_t` (
+CREATE TABLE IF NOT EXISTS `strategy_result_analysis_t` (
   `id` int NOT NULL AUTO_INCREMENT,
   `strategy` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '策略名称',
   `avg_gain_10d` decimal(10,4) DEFAULT NULL COMMENT '10日算术平均涨幅(%)',
@@ -837,16 +806,17 @@ CREATE TABLE `strategy_result_analysis_t` (
 -- Table structure for table `strategy_selected_stock_daily_t`
 --
 
-DROP TABLE IF EXISTS `strategy_selected_stock_daily_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `strategy_selected_stock_daily_t` (
+CREATE TABLE IF NOT EXISTS `strategy_selected_stock_daily_t` (
   `ts_code` varchar(12) NOT NULL COMMENT '股票代码',
   `stock_name` varchar(50) DEFAULT NULL COMMENT '股票名称(来自stock_info_t，可空)',
   `selected_date` varchar(8) NOT NULL COMMENT '入选日期(股票被策略选中并写入表的日期)',
   `compute_date` varchar(8) DEFAULT NULL COMMENT '结果回填日期(回填10日涨跌幅和同期指数涨幅指标的日期)',
   `strategy` varchar(128) NOT NULL COMMENT '选股策略，多个用逗号分隔(如2wave_daily,2wave_w23)',
   `selected` tinyint NOT NULL DEFAULT '1' COMMENT '是否被选中(0:否,1:是)，任一策略选中即为1',
+  `similarity` float DEFAULT NULL COMMENT '相似度(相似选股策略的相似度因子，非相似策略为空)',
+  `industry` json DEFAULT NULL COMMENT '行业分类(字符串数组，如 ["半导体"])',
   `max_gain_10d` float DEFAULT NULL COMMENT '10个交易日中最大涨幅(%,T+1~T+10最高close/T日close)',
   `max_down_10d` float DEFAULT NULL COMMENT '10个交易日中最大跌幅(%,T+1~T+10最低close/T日close)',
   `max_down_20d` float DEFAULT NULL COMMENT '20个交易日中最大跌幅(%,T+1~T+20最低close/T日close)',
@@ -856,17 +826,16 @@ CREATE TABLE `strategy_selected_stock_daily_t` (
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`ts_code`,`selected_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='每日选股结果记录表(便于回测)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='每日选股结果记录表(便于回测)';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `task_run_log_t`
 --
 
-DROP TABLE IF EXISTS `task_run_log_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `task_run_log_t` (
+CREATE TABLE IF NOT EXISTS `task_run_log_t` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `source` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'cron' COMMENT '任务来源(cron例行定时/manual例行页手动/strategy选股策略手动)',
   `biz_date` varchar(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '业务目标日YYYYMMDD(选股策略手动提交的目标交易日)',
@@ -901,10 +870,9 @@ CREATE TABLE `task_run_log_t` (
 -- Table structure for table `user_account_t`
 --
 
-DROP TABLE IF EXISTS `user_account_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `user_account_t` (
+CREATE TABLE IF NOT EXISTS `user_account_t` (
   `account` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '账户',
   `float_yu_e` decimal(20,2) DEFAULT NULL,
   `available_yu_e` decimal(18,2) NOT NULL DEFAULT '0.00' COMMENT '可用余额',
@@ -915,16 +883,15 @@ CREATE TABLE `user_account_t` (
 --
 -- 初始化 admin 账户余额（初始本金 1,000,000；运行时其他账号首次访问会自动创建）
 --
-INSERT INTO `user_account_t` (`account`, `float_yu_e`, `available_yu_e`) VALUES ('admin', 1000000.00, 1000000.00);
+INSERT IGNORE INTO `user_account_t` (`account`, `float_yu_e`, `available_yu_e`) VALUES ('admin', 1000000.00, 1000000.00);
 
 --
 -- Table structure for table `user_login_t`
 --
 
-DROP TABLE IF EXISTS `user_login_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `user_login_t` (
+CREATE TABLE IF NOT EXISTS `user_login_t` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   `account` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '账号',
   `password` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '密码(SHA256)',
@@ -942,16 +909,15 @@ CREATE TABLE `user_login_t` (
 --
 -- 初始化账号 admin / 123（密码按 SHA256 加密存储）
 --
-INSERT INTO `user_login_t` (`account`, `password`, `login_status`) VALUES ('admin', 'a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3', 1);
+INSERT IGNORE INTO `user_login_t` (`account`, `password`, `login_status`) VALUES ('admin', 'a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3', 1);
 
 --
 -- Table structure for table `user_stock_trade_t`
 --
 
-DROP TABLE IF EXISTS `user_stock_trade_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `user_stock_trade_t` (
+CREATE TABLE IF NOT EXISTS `user_stock_trade_t` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '主键',
   `account` varchar(50) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '账号',
   `ts_code` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
@@ -971,10 +937,9 @@ CREATE TABLE `user_stock_trade_t` (
 -- Table structure for table `stock_vol_price_feature_t`
 --
 
-DROP TABLE IF EXISTS `stock_vol_price_feature_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_vol_price_feature_t` (
+CREATE TABLE IF NOT EXISTS `stock_vol_price_feature_t` (
   `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
   `trade_date` varchar(8) NOT NULL COMMENT '交易日 YYYYMMDD',
   `is_volume_surge` tinyint NOT NULL DEFAULT 0 COMMENT '是否放量：当日成交额>前10个交易日平均成交额*1.5 为1否则0',
@@ -982,17 +947,16 @@ CREATE TABLE `stock_vol_price_feature_t` (
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`ts_code`,`trade_date`),
   KEY `idx_trade_date` (`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='个股量价趋势特征日表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='个股量价趋势特征日表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Table structure for table `stock_sharehold_num_t`
 --
 
-DROP TABLE IF EXISTS `stock_sharehold_num_t`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `stock_sharehold_num_t` (
+CREATE TABLE IF NOT EXISTS `stock_sharehold_num_t` (
   `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
   `ann_date` varchar(8) DEFAULT NULL COMMENT '公告日期',
   `end_date` varchar(8) NOT NULL COMMENT '报告期/统计截止日',
