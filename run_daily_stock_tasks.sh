@@ -182,30 +182,30 @@ else
     exit 1
 fi
 
-# 步骤18：十大股东/十大流通股东数据更新
-log "[步骤18/34] 开始执行 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py)..."
+# 步骤17：十大股东/十大流通股东数据更新
+log "[步骤17/34] 开始执行 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py)..."
 if ${VENV_PYTHON} update_stock_top10_sharehold.py >> "${LOG_DIR}/update_stock_top10_sharehold_${DATE}.log" 2>&1; then
-    log "[步骤18/34] ✅ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行成功"
+    log "[步骤17/34] ✅ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行成功"
 else
-    log "[步骤18/34] ❌ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行失败，停止任务"
+    log "[步骤17/34] ❌ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行失败，停止任务"
     exit 1
 fi
 
-# 步骤19：核心宽基指数成分股涨跌统计（写入 index_breadth_daily_t）
-log "[步骤19/34] 开始执行 指数成分股涨跌统计 (update_index_breadth.py)..."
+# 步骤18：核心宽基指数成分股涨跌统计（写入 index_breadth_daily_t）
+log "[步骤18/34] 开始执行 指数成分股涨跌统计 (update_index_breadth.py)..."
 if ${VENV_PYTHON} update_index_breadth.py >> "${LOG_DIR}/update_index_breadth_${DATE}.log" 2>&1; then
-    log "[步骤19/34] ✅ 指数成分股涨跌统计 (update_index_breadth.py) 执行成功"
+    log "[步骤18/34] ✅ 指数成分股涨跌统计 (update_index_breadth.py) 执行成功"
 else
-    log "[步骤19/34] ❌ 指数成分股涨跌统计 (update_index_breadth.py) 执行失败，停止任务"
+    log "[步骤18/34] ❌ 指数成分股涨跌统计 (update_index_breadth.py) 执行失败，停止任务"
     exit 1
 fi
 
-# 步骤17：股东人数
-log "[步骤17/34] 开始执行 股东人数 (update_stock_sharehold_num.py)..."
+# 步骤19：股东人数
+log "[步骤19/34] 开始执行 股东人数 (update_stock_sharehold_num.py)..."
 if ${VENV_PYTHON} update_stock_sharehold_num.py >> "${LOG_DIR}/update_stock_sharehold_num_${DATE}.log" 2>&1; then
-    log "[步骤17/34] ✅ 股东人数 (update_stock_sharehold_num.py) 执行成功"
+    log "[步骤19/34] ✅ 股东人数 (update_stock_sharehold_num.py) 执行成功"
 else
-    log "[步骤17/34] ❌ 股东人数 (update_stock_sharehold_num.py) 执行失败，停止任务"
+    log "[步骤19/34] ❌ 股东人数 (update_stock_sharehold_num.py) 执行失败，停止任务"
     exit 1
 fi
 
@@ -316,7 +316,7 @@ fi
 
 log "========== 第五批任务：任务与数据监控 =========="
 
-# 步骤30：股票监控预警扫描（读取监控规则，按最新交易日行情判断是否触发并写预警日志）
+# 步骤31：股票监控预警扫描（读取监控规则，按最新交易日行情判断是否触发并写预警日志）
 log "[步骤31/34] 开始执行 股票监控预警扫描 (monitor_stock_trigger_rule.py)..."
 if ${VENV_PYTHON} monitor_stock_trigger_rule.py >> "${LOG_DIR}/monitor_stock_trigger_rule_${DATE}.log" 2>&1; then
     log "[步骤31/34] ✅ 股票监控预警扫描 (monitor_stock_trigger_rule.py) 执行成功"
