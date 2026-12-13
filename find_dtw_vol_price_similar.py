@@ -14,7 +14,11 @@
   3. 分别计算均线 / 成交量的 DTW 距离（Sakoe-Chiba 带状约束 ±10 交易日）
      sim = 1 - dist / 窗口长度（dist 为最优对齐路径的平均逐点绝对偏差）
   4. 综合相似度 = 0.6 × MA5相似度 + 0.4 × 成交量相似度
-  5. 形态结束日若不满足「close>ma30 且 ma30 较5日前上行」的多头结构，得分 ×0.3（惩罚，不直接淘汰）
+  5. 最终相似度 = 综合相似度 × 0.6 + MA30角度相似度 × 0.4
+     MA30 角度 = 窗口两端 MA30 连线与横轴的夹角 atan(日均涨跌幅%)（与 K线图「+测斜率」同口径），
+     角度相似度 = exp(−|Δz| / 2)，z = 模板/候选 MA30 角度在本次候选截面内的标准分，
+     角度缺失取中性 0.5（消除牛熊整体斜率平移，且对小角度差更敏感）
+  6. 形态结束日若不满足「close>ma30 且 ma30 较5日前上行」的多头结构，得分 ×0.3（惩罚，不直接淘汰）
 
 扫描方式：
   - 每只股票近 LOOKBACK 个交易日内，按步长5滑动窗口（含最新窗口），取最高分窗口
@@ -47,6 +51,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_insert_strategy_selected_record import record_selected_stocks
 from module_cosine_vol_price_similar import resolve_target
+from module_ma5_similarity_compare import angle_similarity, angle_z_map, ma_angle_deg
 
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
@@ -63,6 +68,7 @@ MIN_SCORE = 0.70           # 综合相似度阈值
 TOP_N = 20                 # 输出数量
 WEIGHT_MA = 0.5            # MA5 形态权重
 WEIGHT_VOL = 0.5           # 成交量形态权重
+W_BASE, W_ANGLE = 0.60, 0.40   # 最终相似度 = 原量价形态分×60% + MA30角度相似×40%
 DTW_BAND = 10              # DTW Sakoe-Chiba 带状约束（对齐偏移不超过±10个交易日）
 
 # ---------- 灵活过滤条件（新增条件只需在 STOCK_FILTERS 中追加一行） ----------
@@ -313,8 +319,13 @@ def read_candidates(start_date, end_date):
 
 # ---------- 核心扫描 ----------
 
-def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPLATE_CODE):
-    """滑动窗口扫描全市场，返回每个股票的最佳匹配窗口，按综合相似度降序。"""
+def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPLATE_CODE,
+                tpl_angle=None):
+    """滑动窗口扫描全市场，返回每个股票的最佳匹配窗口，按综合相似度降序。
+
+    综合相似度 = 原量价形态分（MA5/量能 DTW 加权）×60% + MA30 角度相似度×40%；
+    候选的 MA30 角度取该窗口两端 stock_daily_t.ma30 的连线夹角，与模板区间角度比较。
+    """
     stock_data = {}
     for record in data:
         code = record['ts_code']
@@ -340,6 +351,7 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
     matched = 0
 
     result = []
+    cands = []      # 已通过过滤的候选（先按量价形态分选窗口，再统一算角度相似度）
     for code, recs in stock_data.items():
         # 最新交易日必须有数据
         if recs[-1]['trade_date'] != latest_date:
@@ -393,9 +405,13 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
             if not bullish:
                 total *= 0.3
 
+            # 候选 MA30 角度（本窗口两端）；z 标准化与角度相似度待全部候选扫描完后统一计算
+            cand_angle = ma_angle_deg(win[0]['ma30'], win[-1]['ma30'], seq_len - 1)
+
             if best is None or total > best['total']:
                 best = {
                     'total': total, 'sim_ma': sim_ma, 'sim_vol': sim_vol,
+                    'ma30_angle': cand_angle,
                     'start_idx': end_idx - seq_len + 1, 'end_idx': end_idx,
                     'bullish': bullish,
                 }
@@ -404,18 +420,34 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
             cnt_short += 1
             continue
         matched += 1
+        cands.append({'ts_code': code, 'total_mv': latest_mv,
+                      'close': recs[-1]['close'], 'best': best, 'recs': recs})
 
-        if best['total'] < MIN_SCORE:
+    # —— MA30 角度相似度：先对全部候选（含模板）做截面 z 标准化，再合成最终相似度 ——
+    angle_map = {c['ts_code']: c['best']['ma30_angle'] for c in cands
+                 if c['best']['ma30_angle'] is not None}
+    if tpl_angle is not None:
+        angle_map[template_code] = tpl_angle
+    z_map = angle_z_map(angle_map)
+    z_tpl = z_map.get(template_code)
+
+    for c in cands:
+        best, recs = c['best'], c['recs']
+        sim_angle = angle_similarity(z_tpl, z_map.get(c['ts_code']))
+        score = W_BASE * best['total'] + W_ANGLE * sim_angle
+        if score < MIN_SCORE:
             continue
-
         s, e = best['start_idx'], best['end_idx']
         result.append({
-            'ts_code': code,
-            'total_mv': latest_mv,
-            'close': recs[-1]['close'],
-            'score': round(best['total'], 4),
+            'ts_code': c['ts_code'],
+            'total_mv': c['total_mv'],
+            'close': c['close'],
+            'score': round(score, 4),
+            'raw_score': round(best['total'], 4),
             'sim_ma': round(best['sim_ma'], 4),
             'sim_vol': round(best['sim_vol'], 4),
+            'sim_angle': round(sim_angle, 4),
+            'ma30_angle': best['ma30_angle'],
             'win_start': recs[s]['trade_date'],
             'win_end': recs[e]['trade_date'],
             'bullish': best['bullish'],
@@ -425,7 +457,9 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
 
     print("\n" + "=" * 60)
     print(f"模板: {template_code}（{seq_len}日量价形态） | 滑动步长{SLIDE_STEP}日")
-    print(f"评分: {WEIGHT_MA}×MA5相似度 + {WEIGHT_VOL}×成交量相似度（非多头结构×0.3）")
+    print(f"评分: ({WEIGHT_MA}×MA5相似度 + {WEIGHT_VOL}×成交量相似度，非多头结构×0.3)"
+          f"×{W_BASE} + MA30角度相似度×{W_ANGLE}")
+    print(f"角度相似: exp(−|Δz|/2)，z = 候选/模板 MA30 角度在本次候选截面内的标准分")
     print("-" * 40)
     print(f"  股票总数:                 {len(stock_data)}")
     print(f"  - 最新日停牌无数据:       {cnt_no_latest}")
@@ -479,6 +513,9 @@ def main():
     # 1. 加载模板
     tpl_ma, tpl_vol, tpl_records, seq_len = load_template(
         template_code, template_start, template_end)
+    # 模板 MA30 夹角（区间两端，与 K线图「+测斜率」同口径）
+    tpl_angle = ma_angle_deg(tpl_records[0]['ma30'], tpl_records[-1]['ma30'], seq_len - 1)
+    print("   模板 MA30 角度: " + ("—" if tpl_angle is None else f"{tpl_angle:+.2f}°"))
 
     # 2. 候选数据区间（近 LOOKBACK_DAYS 个交易日）
     trade_dates = get_last_n_trade_dates(target_date, LOOKBACK_DAYS)
@@ -491,14 +528,16 @@ def main():
         return
 
     # 3. 滑动窗口扫描（模板股票自身不参与排名，结果列表首行固定展示目标股票）
-    result = [r for r in scan_stocks(data, tpl_ma, tpl_vol, seq_len, end_date, template_code)
+    result = [r for r in scan_stocks(data, tpl_ma, tpl_vol, seq_len, end_date, template_code,
+                                     tpl_angle)
               if r['ts_code'] != template_code]
 
     # 4. 选股结果入库（存在相似股票时写入，便于回测）
     if result:
         record_selected_stocks(STRATEGY_NAME,
                                [{'ts_code': s['ts_code'], 'selected': 1,
-                                 'similarity': s['score']}
+                                 'similarity': s['score'],
+                                 'template_stock_name': template_name}
                                 for s in result[:TOP_N]], end_date)
 
         print("\n" + "=" * 80)
@@ -512,8 +551,10 @@ def main():
     print(f"  1. {template_code:<11} {template_name} 行业={template_industry or '-'} 相似度=1.0000")
     for i, s in enumerate(result[:TOP_N], 2):
         mv_yi = s['total_mv'] / 10000
+        ang_txt = "—" if s['ma30_angle'] is None else f"{s['ma30_angle']:+.1f}°"
         print(f"{i:>3}. {s['ts_code']:<11} 相似度={s['score']:.4f} "
-              f"(MA5={s['sim_ma']:.3f} 量={s['sim_vol']:.3f}) "
+              f"(原分={s['raw_score']:.3f} MA5={s['sim_ma']:.3f} 量={s['sim_vol']:.3f} "
+              f"角度={ang_txt} 角相似={s['sim_angle']:.3f}) "
               f"形态={s['win_start']}~{s['win_end']} "
               f"多头={'是' if s['bullish'] else '否'} 市值={mv_yi:.0f}亿")
 

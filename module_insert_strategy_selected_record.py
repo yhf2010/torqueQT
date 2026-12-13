@@ -21,6 +21,8 @@
      rows 中传 'similarity' 即写入；不传或为 None 时保留表中已有值。
   7. industry 为行业分类（JSON 字符串数组）：rows 中传 'industry'（字符串或列表）
      优先，否则按 ts_code 从 stock_info_t 解析；为空时保留表中已有值。
+  8. template_stock_name 为模版股票名称（以股选股策略的目标股票名称）：
+     rows 中传 'template_stock_name' 即写入；不传或为空时保留表中已有值。
 
 用法：
   from module_insert_strategy_selected_record import record_selected_stocks
@@ -47,6 +49,7 @@ CREATE_TABLE_SQL = """
       selected TINYINT NOT NULL DEFAULT 1 COMMENT '是否被选中(0:否,1:是)，任一策略选中即为1',
       similarity FLOAT NULL COMMENT '相似度(相似选股策略的相似度因子，非相似策略为空)',
       industry JSON NULL COMMENT '行业分类(字符串数组，如 ["半导体"])',
+      template_stock_name VARCHAR(50) NULL COMMENT '模版股票名称(以股选股策略的目标股票名称)',
       max_gain_10d FLOAT NULL COMMENT '10个交易日中最大涨幅(%)',
       max_down_10d FLOAT NULL COMMENT '10个交易日中最大跌幅(%)',
       max_down_20d FLOAT NULL COMMENT '20个交易日中最大跌幅(%)',
@@ -61,10 +64,12 @@ CREATE_TABLE_SQL = """
 # 写入语句：主键冲突时追加策略（逗号分隔，不重复追加），selected 取"任一选中即为1"
 # stock_name：已有值则保留，为空时用本次新值补齐
 # similarity：本次有新值时覆盖，为 NULL 时保留原值（不覆盖其他相似策略写入的值）
+# template_stock_name：已有值则保留，为空时用本次新值补齐
 UPSERT_SQL = """
     INSERT INTO strategy_selected_stock_daily_t
-      (ts_code, stock_name, selected_date, strategy, selected, similarity, industry)
-    VALUES (%s, %s, %s, %s, %s, %s, %s) AS new
+      (ts_code, stock_name, selected_date, strategy, selected, similarity, industry,
+       template_stock_name)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s) AS new
     ON DUPLICATE KEY UPDATE
       strategy_selected_stock_daily_t.strategy = IF(
           FIND_IN_SET(new.strategy, strategy_selected_stock_daily_t.strategy) > 0,
@@ -79,7 +84,10 @@ UPSERT_SQL = """
           strategy_selected_stock_daily_t.similarity, new.similarity),
       strategy_selected_stock_daily_t.industry = IF(
           new.industry IS NULL,
-          strategy_selected_stock_daily_t.industry, new.industry)
+          strategy_selected_stock_daily_t.industry, new.industry),
+      strategy_selected_stock_daily_t.template_stock_name = COALESCE(
+          NULLIF(strategy_selected_stock_daily_t.template_stock_name, ''),
+          new.template_stock_name)
 """
 
 # 旧表增量迁移：缺 stock_name 列时 ADD COLUMN（不重建表，保留既有数据）
@@ -186,6 +194,31 @@ def _ensure_industry_column(cursor):
         print(f"⚠️ 历史行业回填跳过: {e}")
 
 
+# 旧表增量迁移：缺 template_stock_name（模版股票名称）列时 ADD COLUMN
+ENSURE_TEMPLATE_STOCK_NAME_COLUMN_SQL = """
+    SELECT COUNT(*) AS cnt
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'strategy_selected_stock_daily_t'
+      AND COLUMN_NAME = 'template_stock_name'
+"""
+
+ADD_TEMPLATE_STOCK_NAME_COLUMN_SQL = """
+    ALTER TABLE strategy_selected_stock_daily_t
+      ADD COLUMN template_stock_name VARCHAR(50) NULL
+      COMMENT '模版股票名称(以股选股策略的目标股票名称)' AFTER industry
+"""
+
+
+def _ensure_template_stock_name_column(cursor):
+    """旧表结构增量升级：缺 template_stock_name（模版股票名称）列时加列。"""
+    cursor.execute(ENSURE_TEMPLATE_STOCK_NAME_COLUMN_SQL)
+    if cursor.fetchone()['cnt'] > 0:
+        return
+    cursor.execute(ADD_TEMPLATE_STOCK_NAME_COLUMN_SQL)
+    print("✅ 已新增 template_stock_name 列（模版股票名称）")
+
+
 def _fetch_industry_map(cursor, ts_codes):
     """按 ts_code 批量从 stock_info_t 解析行业，返回 {ts_code: industry}。"""
     industry_map = {}
@@ -248,6 +281,8 @@ def record_selected_stocks(strategy, rows, selection_date):
     ts_code 自动解析；两者都没有时该字段写入 NULL。
     行业解析同理：rows 中 'industry'（字符串或字符串列表）> stock_info_t 自动解析，
     统一以 JSON 字符串数组写入 industry 字段。
+    template_stock_name（模版股票名称）直接取 rows 中的 'template_stock_name'，
+    由以股选股脚本传入其目标股票名称。
     主键冲突时将该策略追加到 strategy 字段（逗号分隔，已存在不重复追加）。
     """
     if not rows or not strategy or not selection_date:
@@ -262,6 +297,7 @@ def record_selected_stocks(strategy, rows, selection_date):
             _ensure_stock_name_column(cursor)
             _ensure_similarity_column(cursor)
             _ensure_industry_column(cursor)
+            _ensure_template_stock_name_column(cursor)
             # 先清除同策略同交易日的旧记录，避免条件变更后残留
             # 注意：strategy 字段是逗号拼接的多策略名，需用 FIND_IN_SET 匹配包含
             cursor.execute(
@@ -277,7 +313,8 @@ def record_selected_stocks(strategy, rows, selection_date):
                  selection_date, strategy,
                  int(r.get('selected', 1)),
                  None if r.get('similarity') is None else float(r['similarity']),
-                 _industry_json(r.get('industry') or industry_map.get(r['ts_code'])))
+                 _industry_json(r.get('industry') or industry_map.get(r['ts_code'])),
+                 r.get('template_stock_name'))
                 for r in rows
             ]
             cursor.executemany(UPSERT_SQL, values)

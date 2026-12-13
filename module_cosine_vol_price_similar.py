@@ -24,6 +24,12 @@
 
     S = w1·状态一致率 + w2·cos_surge + w3·cos_up     默认 0.50 / 0.25 / 0.25
 
+最终相似度（本模块输出、排序与阈值都按它）：
+    S_final = 0.6 · S + 0.4 · MA30角度相似度
+    MA30 角度 θ = atan((MA30_end/MA30_start − 1) × 100 ÷ 交易日数)（与 K 线图「+测斜率」同口径，
+    取目标区间两端点的 stock_daily_t.ma30），角度相似度 = exp(−|Δz| / 2)，其中 z 为该批
+    样本内 MA30 角度的截面标准分（消除牛熊整体斜率平移）；角度不可算时取中性 0.5
+
 为什么要三项相加而不止一项：47 日窗口下状态一致率只有 1/47≈0.021 的分辨率，
 前 100 名只落在 7 个档位上（实测第 2~6 名全部并列 37/47），单靠它无法排序；
 两个按天数归一化的余弦是连续的，既拆同分，也额外刻画"强度是否匹配"。
@@ -33,6 +39,7 @@
 """
 
 import os
+import sys
 import argparse
 import warnings
 import unicodedata
@@ -41,6 +48,9 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 import pymysql
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from module_ma5_similarity_compare import angle_similarity, angle_z_map, ma30_angle_map
 
 warnings.filterwarnings("ignore")
 
@@ -58,6 +68,9 @@ DB_CONFIG = {
 
 DEFAULT_W = {"state": 0.50, "surge": 0.25, "up": 0.25}
 DEFAULT_MIN_OVERLAP_R = 0.6  # 最少共同交易日占窗口比例
+
+# 最终相似度合成权重：原余弦 60% + MA30 角度相似度 40%
+W_BASE, W_ANGLE = 0.60, 0.40
 
 
 # ================================================================ 基础工具
@@ -315,11 +328,22 @@ def find_similar_cosine(target, start, end, top_n=20, weights=None,
                        np.where(sim["lift"] >= 1.45, "中度同步",
                          np.where(sim["lift"] >= 1.15, "弱同步", "不同步")))
 
-    base = float(sim["s_total"].mean())
-    sim["multiple"] = sim["s_total"] / base if base > 0 else 0.0
     # 状态一致率是离散的（1/T 分辨率），短窗口会大量同分，用连续的结构余弦兜底排序
     if sim.empty:
         raise ValueError("没有标的满足「共同交易日 ≥ %d 天」，请缩短日期范围或降低 --min-days" % min_overlap)
+    # MA30 夹角相似度：最终相似度 = 原余弦 × 60% + 角度相似度 × 40%
+    angle_map = ma30_angle_map([ts_code] + sim["ts_code"].tolist(), dates[0], dates[-1])
+    z_map = angle_z_map(angle_map)          # 同批样本截面标准化，消除牛熊整体斜率平移
+    tgt_angle = angle_map.get(ts_code)
+    z_tpl = z_map.get(ts_code)
+    sim["s_cosine"] = sim["s_total"]
+    sim["ma30_angle"] = sim["ts_code"].map(angle_map).astype(float)
+    sim["angle_z"] = sim["ts_code"].map(z_map)
+    sim["angle_sim"] = [angle_similarity(z_tpl, z) for z in sim["angle_z"]]
+    sim["s_total"] = W_BASE * sim["s_cosine"] + W_ANGLE * sim["angle_sim"]
+
+    base = float(sim["s_total"].mean())
+    sim["multiple"] = sim["s_total"] / base if base > 0 else 0.0
     sim = sim.sort_values(["s_total", "cos_comp", "agree"], ascending=False).reset_index(drop=True)
     sim["rank"] = np.arange(1, len(sim) + 1)
 
@@ -336,13 +360,14 @@ def find_similar_cosine(target, start, end, top_n=20, weights=None,
         "market_base": float(np.mean(sim["expected"])),
         "s_mean": float(sim["s_total"].mean()),
         "s_p95": float(sim["s_total"].quantile(0.95)),
+        "ma30_angle": tgt_angle,
     }
     return sim.head(top_n), tgt
 
 
 # ================================================================ 报表
 def print_report(sim, ctx, top_n):
-    line = "=" * 104
+    line = "=" * 122
     print("\n" + line)
     print("目标标的 : %s  (%s)   行业: %s" % (ctx["name"], ctx["ts_code"], ctx["industry"]))
     print("计算区间 : %s ~ %s  （%d 个交易日，目标实际有数据 %d 天）"
@@ -364,18 +389,29 @@ def print_report(sim, ctx, top_n):
     print(line)
 
     cols = [("排名", 4, "right"), ("代码", 10, "left"), ("名称", 10, "left"), ("行业", 13, "left"),
-            ("余弦S", 7, "right"), ("倍率", 6, "right"), ("状态一致", 8, "right"),
+            ("相似度", 7, "right"), ("MA30角", 7, "right"), ("角度相似", 8, "right"),
+            ("倍率", 6, "right"), ("状态一致", 8, "right"),
             ("放量", 6, "right"), ("上涨", 6, "right"), ("同步倍数", 8, "right"),
             ("共同日", 7, "right"), ("判定", 9, "left")]
     print("".join(pad(t, w, a) + " " for t, w, a in cols))
-    print("-" * 104)
+    print("-" * 122)
     for _, r in sim.iterrows():
+        ang = r["ma30_angle"]
         vals = [int(r["rank"]), r["ts_code"], r["stock_name"][:9], r["industry"][:12],
-                "%.4f" % r["s_total"], "%.2f×" % r["multiple"], "%.3f" % r["agree_rate"],
+                "%.4f" % r["s_total"],
+                "—" if pd.isna(ang) else "%.1f°" % ang,
+                "%.3f" % r["angle_sim"],
+                "%.2f×" % r["multiple"], "%.3f" % r["agree_rate"],
                 "%.3f" % r["cos_surge"], "%.3f" % r["cos_up"], "%.2f×" % r["lift"],
                 "%d/%d" % (int(r["common"]), ctx["n_dates"]), r["verdict"]]
         print("".join(pad(v, w, a) + " " for v, (_, w, a) in zip(vals, cols)))
-    print("-" * 104)
+    print("-" * 122)
+    print("相似度    = 原余弦·%.2f + MA30角度相似·%.2f（原余弦见 CSV「原余弦」列）"
+          % (W_BASE, W_ANGLE))
+    print("MA30角    = 区间两端 MA30 连线与横轴夹角 atan(日均涨跌幅%%)，目标区间角度 %s"
+          % ("—" if ctx.get("ma30_angle") is None else "%.2f°" % ctx["ma30_angle"]))
+    print("角度相似  = exp(−|目标z − 候选z| / 2)，z 为同批样本内 MA30 角度的截面标准分；"
+          "角度缺失取 0.5")
     print("余弦S     = 状态一致率·%.2f + 放量余弦·%.2f + 上涨余弦·%.2f，取值 0~1"
           % (w["state"], w["surge"], w["up"]))
     print("状态一致  = 同状态日数 / 共同交易日数（4T 维独热向量的余弦）；结构 = 四状态占比余弦（仅诊断）")
@@ -427,14 +463,15 @@ def main():
         path = args.output or "cosine_%s_%s_%s.csv" % (ctx["ts_code"].replace(".", "_"), start, end)
         out = sim.rename(columns={
             "rank": "排名", "ts_code": "代码", "stock_name": "名称", "industry": "行业",
-            "s_total": "余弦相似度", "multiple": "倍率", "agree_rate": "状态一致率",
+            "s_total": "相似度", "s_cosine": "原余弦", "ma30_angle": "MA30角度",
+            "angle_sim": "角度相似度", "multiple": "倍率", "agree_rate": "状态一致率",
             "cos_surge": "放量余弦", "cos_up": "上涨余弦", "cos_comp": "结构余弦",
             "lift": "同步倍数", "common": "共同交易日", "agree": "同状态日数",
             "verdict": "判定", "expected": "随机期望一致率",
         })
-        out = out[["排名", "代码", "名称", "行业", "余弦相似度", "倍率", "状态一致率",
-                   "放量余弦", "上涨余弦", "结构余弦", "同步倍数", "共同交易日",
-                   "同状态日数", "判定", "随机期望一致率"]]
+        out = out[["排名", "代码", "名称", "行业", "相似度", "原余弦", "MA30角度", "角度相似度",
+                   "倍率", "状态一致率", "放量余弦", "上涨余弦", "结构余弦", "同步倍数",
+                   "共同交易日", "同状态日数", "判定", "随机期望一致率"]]
         out.insert(0, "目标", "%s %s" % (ctx["ts_code"], ctx["name"]))
         out.insert(1, "区间", "%s~%s" % (fmt_date(start), fmt_date(end)))
         out.to_csv(path, index=False, encoding="utf-8-sig")

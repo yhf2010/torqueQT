@@ -8,6 +8,9 @@
 股票代码、名称和相似度得分。
 
 综合相似度 = 5日均线相似度 × 0.4 + 30日均线相似度 × 0.2 + 成交量走势相似度 × 0.4
+最终相似度 = 上述综合相似度 × 0.6 + MA30角度相似度 × 0.4
+  - MA30角度相似度：区间两端 MA30 连线与横轴的夹角（与 K线图「+测斜率」同口径），
+      先对同批候选做截面 z 标准化，夹角相似度 = exp(−|Δz| / 2)，角度不可算时取中性 0.5
   - 5日均线相似度：来自 module_ma5_similarity_compare.py
       归一化 MA5 曲线相关 / DTW 形状 / MA5 收益率相关 / 斜率拐头 / MA5-MA20 状态
   - 30日均线相似度：复用同一套均线指标（曲线相关 / DTW 形状 / 收益率相关 /
@@ -56,6 +59,7 @@ MA_SLOW = mam.DEFAULT_SLOW          # 慢线周期 20（多空状态 / 金叉死
 MA30 = 30                           # 中期均线周期（MA30 相似度）
 VOL_MA = vrm.DEFAULT_MA             # 量比/对数Z分滚动窗口 20
 DEFAULT_TOP_N = 10
+W_SHAPE, W_ANGLE = 0.60, 0.40       # 最终相似度 = 原形态综合分×60% + MA30角度相似×40%
 
 STRATEGY_NAME = '5日均线相似选股'
 
@@ -245,11 +249,20 @@ def score_candidate(g: pd.DataFrame,
     if not (np.isfinite(ma_score) and np.isfinite(ma30_score) and np.isfinite(vol_score)):
         return None
 
-    final_score = (WEIGHT_MA5 * ma_score
+    shape_score = (WEIGHT_MA5 * ma_score
                    + WEIGHT_MA30 * ma30_score
                    + WEIGHT_VOLUME * vol_score)
+    # 候选 MA30 角度：取区间首末两个双方均可算的 MA30 点（与 K线图「+测斜率」同口径），
+    # 截面 z 标准化与角度相似度由 find_similar_ma5 在全部候选打分完后统一计算
+    finite = np.isfinite(tpl["ma30"]) & np.isfinite(ma30_b)
+    idxs = np.flatnonzero(finite)
+    cand_angle = None
+    if idxs.size >= 2:
+        i_a, i_b = int(idxs[0]), int(idxs[-1])
+        cand_angle = mam.ma_angle_deg(ma30_b[i_a], ma30_b[i_b], i_b - i_a)
     return {
-        "score": float(final_score),
+        "shape_score": float(shape_score),
+        "ma30_angle": cand_angle,
         "ma5_score": float(ma_score),
         "ma30_score": float(ma30_score),
         "volume_score": float(vol_score),
@@ -303,7 +316,8 @@ def find_similar_ma5(template_code: str,
         results.append({
             "ts_code": code,
             "stock_name": name_map.get(code, ""),
-            "score": round(r["score"], 4),
+            "shape_score": round(r["shape_score"], 4),
+            "ma30_angle": r["ma30_angle"],
             "ma5_score": round(r["ma5_score"], 4),
             "ma30_score": round(r["ma30_score"], 4),
             "volume_score": round(r["volume_score"], 4),
@@ -311,6 +325,23 @@ def find_similar_ma5(template_code: str,
             "overlap_ratio": round(r["overlap_ratio"], 3),
             "is_template": False,
         })
+
+    # —— MA30 角度相似度：同批候选（含模板）截面 z 标准化后按 exp(−|Δz|/2) 计算 ——
+    tpl_ma30 = tpl["ma30"]
+    fin = np.flatnonzero(np.isfinite(tpl_ma30))
+    tpl_angle = (mam.ma_angle_deg(tpl_ma30[fin[0]], tpl_ma30[fin[-1]],
+                                  int(fin[-1] - fin[0]))
+                 if fin.size >= 2 else None)
+    angle_map = {r["ts_code"]: r["ma30_angle"] for r in results
+                 if r["ma30_angle"] is not None}
+    if tpl_angle is not None:
+        angle_map[template_code] = tpl_angle
+    z_map = mam.angle_z_map(angle_map)
+    z_tpl = z_map.get(template_code)
+    for r in results:
+        r["angle_sim"] = mam.angle_similarity(z_tpl, z_map.get(r["ts_code"]))
+        r["score"] = round(W_SHAPE * r["shape_score"] + W_ANGLE * r["angle_sim"], 4)
+        r["sim_angle"] = round(r["angle_sim"], 4)
 
     results.sort(key=lambda x: x["score"], reverse=True)
     top = results[:top_n]
@@ -320,6 +351,9 @@ def find_similar_ma5(template_code: str,
         "ts_code": template_code,
         "stock_name": name_map.get(template_code, ""),
         "score": 1.0,
+        "shape_score": 1.0,
+        "sim_angle": 1.0,
+        "ma30_angle": None,
         "ma5_score": 1.0,
         "ma30_score": 1.0,
         "volume_score": 1.0,
@@ -333,9 +367,9 @@ def find_similar_ma5(template_code: str,
         print("=" * 78)
         print(f"模板 {template_code}（{name_map.get(template_code, '')}）"
               f" {dates[0]}~{dates[-1]}，打分日历 {len(dates)} 个交易日")
-        print(f"评分公式：综合相似度 = {WEIGHT_MA5}×5日均线相似度 "
-              f"+ {WEIGHT_MA30}×30日均线相似度 "
-              f"+ {WEIGHT_VOLUME}×成交量走势相似度")
+        print(f"评分公式：综合相似度 = {W_SHAPE}×(原形态综合分) + {W_ANGLE}×MA30角度相似度；"
+              f"原形态综合分 = {WEIGHT_MA5}×5日均线 + {WEIGHT_MA30}×30日均线 "
+              f"+ {WEIGHT_VOLUME}×成交量走势；角度相似度 = exp(−|Δz|/2)")
         print(f"扫描 {total} 只 → 参与排名 {len(results)} 只，"
               f"样本不足/异常跳过 {skipped} 只，返回模板 + Top {top_n} 候选"
               f"（共 {len(top)} 只）")
@@ -367,9 +401,9 @@ def main() -> None:
     print("=" * 80)
     print(f"  模板股票: {args.template}")
     print(f"  日期区间: {args.start} ~ {args.end}")
-    print(f"  评分公式: 综合相似度 = {WEIGHT_MA5}×5日均线相似度 "
-          f"+ {WEIGHT_MA30}×30日均线相似度 "
-          f"+ {WEIGHT_VOLUME}×成交量走势相似度")
+    print(f"  评分公式: 综合相似度 = {W_SHAPE}×(原形态综合分) + {W_ANGLE}×MA30角度相似度")
+    print(f"            原形态综合分 = {WEIGHT_MA5}×5日均线 + {WEIGHT_MA30}×30日均线 "
+          f"+ {WEIGHT_VOLUME}×成交量走势；角度相似度 = exp(−|Δz|/2)")
     print(f"  输出: 模板（相似度1.0）置顶 + 相似度倒序排名前 {args.top} 只候选")
     print("=" * 80)
 
@@ -386,10 +420,13 @@ def main() -> None:
 
     end_date = _norm_date(args.end)
 
-    # 选股结果入库（便于回测）
+    # 选股结果入库（便于回测）：模版股票名称取置顶的模板行
+    template_name = next((s["stock_name"] for s in top_stocks
+                          if s.get("is_template")), "")
     record_selected_stocks(STRATEGY_NAME,
                            [{"ts_code": s["ts_code"], "selected": 1,
-                             "similarity": s["score"]}
+                             "similarity": s["score"],
+                             "template_stock_name": template_name}
                             for s in top_stocks], end_date)
 
     print("\n" + "=" * 80)
@@ -399,9 +436,13 @@ def main() -> None:
     print(f"\n🔥 模板置顶 + 相似度排名前{args.top}候选（降序）：")
     for i, s in enumerate(top_stocks, 1):
         tag = " [模板]" if s.get("is_template") else ""
+        ang = s.get("ma30_angle")
+        ang_txt = "—" if ang is None else f"{ang:+.1f}°"
         print(f"{i:>2}. {s['ts_code']:<11} {s['stock_name']:<9} "
-              f"相似度={s['score']:.4f} (MA5={s['ma5_score']:.3f} "
-              f"MA30={s['ma30_score']:.3f} 量能={s['volume_score']:.3f}) "
+              f"相似度={s['score']:.4f} (原分={s.get('shape_score', 1.0):.3f} "
+              f"MA30角={ang_txt} 角相似={s.get('sim_angle', 1.0):.3f} "
+              f"MA5={s['ma5_score']:.3f} MA30={s['ma30_score']:.3f} "
+              f"量能={s['volume_score']:.3f}) "
               f"共同={s['overlap_days']}天{tag}")
 
 

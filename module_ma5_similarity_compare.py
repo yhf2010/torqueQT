@@ -505,6 +505,90 @@ def _pct(v) -> str:
 
 
 # ---------------------------------------------------------------------------
+# 5.1 MA30 夹角相似度（与 K 线图「+测斜率」同口径）
+#   角度 θ = atan((MA30_end / MA30_start − 1) × 100 ÷ 交易日数)，单位：度
+# 5.1 MA30 夹角相似度（与 K 线图「+测斜率」同口径）
+#   角度 θ = atan((MA30_end / MA30_start − 1) × 100 ÷ 交易日数)，单位：度
+#   相似度 = exp(−|z模板 − z候选| / 2)，z = (θ − 同批样本均值) / 同批样本标准差
+#           截面标准化消除牛熊整体斜率平移，指数核对小角度差敏感、对大差值快速衰减
+#           角度不可算时取中性 0.5
+# ---------------------------------------------------------------------------
+ANGLE_Z_SCALE = 2.0         # 指数核尺度：|Δz| = 2 时相似度 exp(-1) ≈ 0.37
+ANGLE_SIM_FLOOR = 0.5       # 角度缺失时的中性取值
+
+
+def ma_angle_deg(v1: Optional[float], v2: Optional[float],
+                 days: int) -> Optional[float]:
+    """两点均线连线的夹角（度）：tanθ = (v2/v1 − 1) × 100 ÷ 交易日数。"""
+    if v1 is None or v2 is None or not (v1 > 0) or not days or days <= 0:
+        return None
+    if not (np.isfinite(v1) and np.isfinite(v2)):
+        return None
+    return float(np.degrees(np.arctan(((v2 / v1) - 1.0) * 100.0 / days)))
+
+
+def angle_z_map(angles: Dict[str, float]) -> Dict[str, float]:
+    """同一次计算的有效样本内，把 MA30 角度转成截面 z 分数。
+
+    样本不足 2 个或标准差为 0 时全部返回 0（等价于只看绝对差值）。
+    """
+    vals = [float(v) for v in angles.values() if v is not None and np.isfinite(v)]
+    if len(vals) < 2:
+        return {k: 0.0 for k in angles}
+    mean, std = float(np.mean(vals)), float(np.std(vals))
+    if std <= 1e-9:
+        return {k: 0.0 for k in angles}
+    return {k: float((float(v) - mean) / std)
+            for k, v in angles.items() if v is not None and np.isfinite(v)}
+
+
+def angle_similarity(z_tpl: Optional[float], z_cand: Optional[float]) -> float:
+    """两个截面 z 分数的差 → 相似度：exp(−|Δz| / 2)；任一缺失取中性 0.5。"""
+    if z_tpl is None or z_cand is None or not (np.isfinite(z_tpl) and np.isfinite(z_cand)):
+        return ANGLE_SIM_FLOOR
+    return float(np.exp(-abs(float(z_tpl) - float(z_cand)) / ANGLE_Z_SCALE))
+
+
+def ma30_angle_map(ts_codes: Sequence[str], start: str, end: str) -> Dict[str, float]:
+    """按 stock_daily_t.ma30 计算各股票在 [start, end] 两端点的 MA30 夹角（度）。
+
+    交易日数取该区间内全市场交易日数 − 1（与 K 线日期下标差一致）；
+    任一端点缺 ma30（次新股 / 停牌）的股票不返回，调用方按缺失处理。
+    """
+    codes = [c for c in dict.fromkeys(ts_codes) if c]
+    if not codes or not start or not end or start >= end:
+        return {}
+    conn = get_mysql_connection()
+    if not conn:
+        return {}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(DISTINCT trade_date) AS cnt FROM stock_daily_t "
+                        "WHERE trade_date BETWEEN %s AND %s", (start, end))
+            days = int((cur.fetchone() or {}).get("cnt") or 0) - 1
+            if days <= 0:
+                return {}
+            placeholders = ",".join(["%s"] * len(codes))
+            cur.execute(
+                f"SELECT ts_code, trade_date, ma30 FROM stock_daily_t "
+                f"WHERE trade_date IN (%s, %s) AND ts_code IN ({placeholders})",
+                [start, end] + codes)
+            got: Dict[str, Dict[str, float]] = {}
+            for r in cur.fetchall():
+                if r.get("ma30") is None:
+                    continue
+                got.setdefault(r["ts_code"], {})[str(r["trade_date"])] = float(r["ma30"])
+    finally:
+        close_connection(conn)
+    out: Dict[str, float] = {}
+    for code, d in got.items():
+        ang = ma_angle_deg(d.get(start), d.get(end), days)
+        if ang is not None:
+            out[code] = ang
+    return out
+
+
+# ---------------------------------------------------------------------------
 # 6. CLI
 # ---------------------------------------------------------------------------
 

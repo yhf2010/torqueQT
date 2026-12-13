@@ -233,11 +233,12 @@ const COLS = [
   {key: 'selected_date',  label: '入选日期',    type: 'str'},
   {key: 'strategy',     label: '策略',        type: 'str'},
 ];
-// 以股选股结果的列：策略名称 + 相似度 + 行业分类
+// 以股选股结果的列：策略名称 + 模版股票 + 相似度 + 行业分类
 const FS_COLS = [
   {key: 'ts_code',    label: '股票代码',  type: 'str', link: true},
   {key: 'stock_name', label: '股票名称',  type: 'str', link: true},
   {key: 'strategy',   label: '策略名称',  type: 'str'},
+  {key: 'template_stock_name', label: '模版股票', type: 'str'},
   {key: 'score',      label: '相似度',    type: 'score'},
   {key: 'industry',   label: '行业分类',  type: 'str'},
 ];
@@ -428,7 +429,8 @@ async function setDefaultDates() {
   } catch (e) { /* 无数据则保持空 */ }
 }
 
-fetch('/api/strategies').then(r => r.json()).then(d => {
+// 条件选股卡片的策略下拉只列 select_*.py 的策略（以股选股的 find_*.py 不在其中）
+fetch('/api/strategies?category=condition').then(r => r.json()).then(d => {
   const sel = document.getElementById('strategy');
   (d.strategies || []).forEach(s => {
     const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o);
@@ -989,6 +991,8 @@ function showFindSimilarResults(script) {
           selected_date: d.result_date || '',
           score: (x.score == null ? null : Number(x.score)),
           industry: x.industry || '',
+          // 模版股票名称：本次计算的目标股票名称
+          template_stock_name: d.template_name || '',
           is_template: !!(x.is_template || (d.template_code && x.ts_code === d.template_code)),
         })),
       };
@@ -1025,6 +1029,8 @@ function query() {
     return;
   }
   const qs = new URLSearchParams();
+  // 只查条件选股（select_*.py）结果，排除以股选股（find_*.py）写入的行
+  qs.set('category', 'condition');
   if (st) qs.set('strategy', st);
   if (s) qs.set('start', compactDate(s));
   if (e) qs.set('end', compactDate(e));
@@ -1062,6 +1068,8 @@ async function queryFs() {
       score: (r.similarity === null || r.similarity === undefined) ? null : Number(r.similarity),
       // 行业分类在 DB 中为 JSON 字符串数组，表格展示用「、」连接
       industry: Array.isArray(r.industry) ? r.industry.join('、') : (r.industry || ''),
+      // 模版股票名称：以股选股策略的目标股票名称（条件选股为空）
+      template_stock_name: r.template_stock_name || '',
     }));
     _fsResult = null;        // queryFs 加载的是 DB 历史结果，清空实时结果
     currentPage = 1;
@@ -1087,6 +1095,7 @@ async function downloadCsv() {
         e = document.getElementById('endDate').value;
   if (s && e && s > e) { alert('起始日期不能晚于结束日期'); return; }
   const qs = new URLSearchParams();
+  qs.set('category', 'condition');   // 导出与列表一致：仅条件选股结果
   if (st) qs.set('strategy', st);
   if (s) qs.set('start', compactDate(s));
   if (e) qs.set('end', compactDate(e));
@@ -1178,8 +1187,14 @@ function fmt(v, type) {
   return v;
 }
 
+// 当前卡片视图的数据行：条件选股用策略结果，以股选股用相似股票结果。
+// 分页与渲染必须取同一数据源，否则以股选股页点击页码会按条件选股的行数收敛而"无反应"。
+function currentViewRows() {
+  return _activeCat === FIND_SIMILAR_CAT ? fsSortedRows(fsFilteredRows()) : sortedRows();
+}
+
 function gotoPage(p) {
-  const totalPages = Math.max(1, Math.ceil(ROWS.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(currentViewRows().length / PAGE_SIZE));
   currentPage = Math.min(Math.max(1, p), totalPages);
   render();
 }
@@ -1248,12 +1263,7 @@ function fsSortedRows(src) {
 
 function render() {
   // 结果列表随卡片独立：以股选股卡片展示相似股票（未执行则为空），条件选股卡片展示策略选股结果
-  let rows;
-  if (_activeCat === FIND_SIMILAR_CAT) {
-    rows = fsSortedRows(fsFilteredRows());
-  } else {
-    rows = sortedRows();
-  }
+  const rows = currentViewRows();
   KLINE_NAV_ROWS = rows;   // 记录跨分页的完整顺序，供 K 线切换使用
   // 分页：排序后切片当前页，页码越界（如重新查询/排序后数据变少）自动收敛
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));

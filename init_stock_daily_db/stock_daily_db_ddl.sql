@@ -817,6 +817,7 @@ CREATE TABLE IF NOT EXISTS `strategy_selected_stock_daily_t` (
   `selected` tinyint NOT NULL DEFAULT '1' COMMENT '是否被选中(0:否,1:是)，任一策略选中即为1',
   `similarity` float DEFAULT NULL COMMENT '相似度(相似选股策略的相似度因子，非相似策略为空)',
   `industry` json DEFAULT NULL COMMENT '行业分类(字符串数组，如 ["半导体"])',
+  `template_stock_name` varchar(50) DEFAULT NULL COMMENT '模版股票名称(以股选股策略的目标股票名称)',
   `max_gain_10d` float DEFAULT NULL COMMENT '10个交易日中最大涨幅(%,T+1~T+10最高close/T日close)',
   `max_down_10d` float DEFAULT NULL COMMENT '10个交易日中最大跌幅(%,T+1~T+10最低close/T日close)',
   `max_down_20d` float DEFAULT NULL COMMENT '20个交易日中最大跌幅(%,T+1~T+20最低close/T日close)',

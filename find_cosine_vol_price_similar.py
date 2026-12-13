@@ -9,6 +9,9 @@
 计算口径全部由 module_cosine_vol_price_similar.py 提供：
   state = is_volume_surge * 2 + is_up
   S = w1·状态一致率 + w2·放量余弦 + w3·上涨余弦       默认 0.50 / 0.25 / 0.25
+  最终相似度 = S × 0.6 + MA30角度相似度 × 0.4
+      MA30 角度 = 区间两端 MA30 连线与横轴夹角 atan(日均涨跌幅%)（与 K线图「+测斜率」同口径）
+      角度相似度 = exp(−|目标z − 候选z| / 2)，z 为同批样本内 MA30 角度的截面标准分
 
 参数：
   target      目标股票：688213.SH / 688213 / 思特威
@@ -156,7 +159,8 @@ def main():
 
     # 选股结果入库（便于回测）：仅记录相似股票，目标股票本身不计入
     hits = [{'ts_code': r['ts_code'], 'stock_name': r['stock_name'],
-             'selected': 1, 'similarity': r['score']}
+             'selected': 1, 'similarity': r['score'],
+             'template_stock_name': ctx['name']}
             for r in rows if not r['is_template']]
     record_selected_stocks(STRATEGY_NAME, hits, ctx['end'])
     if hits:

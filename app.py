@@ -2773,12 +2773,22 @@ def api_recent_trade_dates():
 
 @app.route('/api/strategies')
 def api_strategies():
-    """返回所有策略名（strategy 逗号串拆分去重）。"""
+    """返回所有策略名（strategy 逗号串拆分去重）。
+
+    category（可选）：'condition'=条件选股（select_*.py），'find_similar'=以股选股（find_*.py），
+    指定时只返回该类别脚本对应的策略名，供两类页面的策略下拉框严格隔离。
+    """
     rows = query_db("SELECT strategy FROM strategy_selected_stock_daily_t")
     if rows is None:
         return jsonify({'error': '数据库连接失败'}), 500
     names = sorted({s.strip() for r in rows
                     for s in (r['strategy'] or '').split(',') if s.strip()})
+    category = request.args.get('category', '').strip()
+    if category:
+        cat_label = '以股选股' if category == 'find_similar' else '条件选股'
+        allowed = {m['strategy'] for m in _load_strategies_meta()
+                   if m.get('category') == cat_label and m.get('strategy')}
+        names = [n for n in names if n in allowed]
     return jsonify({'strategies': names})
 
 
@@ -3418,12 +3428,14 @@ def api_results():
 
     sql = """
         SELECT ts_code, stock_name, selected_date, strategy, selected, similarity, industry,
+               template_stock_name,
                max_gain_10d, max_down_10d, max_gain_20d, max_down_20d,
                sse_index_same_inc, chinext_index_same_inc
         FROM strategy_selected_stock_daily_t
         WHERE 1=1
     """
     params = []
+    cat_names = []
     # 按分类过滤策略名
     if category:
         cat_label = '以股选股' if category == 'find_similar' else '条件选股'
@@ -3454,6 +3466,12 @@ def api_results():
 
     # Decimal → float，便于前端 JSON 序列化
     for r in rows:
+        # 同一行可能被多个策略（含两类脚本）选中，按分类只保留本类策略名，
+        # 保证条件选股页只显示 select_*.py、以股选股页只显示 find_*.py 的策略
+        if cat_names:
+            keep = [s.strip() for s in (r.get('strategy') or '').split(',')
+                    if s.strip() in cat_names]
+            r['strategy'] = ','.join(keep)
         for k in ('max_gain_10d', 'max_down_10d', 'max_gain_20d', 'max_down_20d',
                   'sse_index_same_inc', 'chinext_index_same_inc'):
             if r[k] is not None:

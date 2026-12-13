@@ -1453,6 +1453,12 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     return maCache[period];
   }
   let slopeLines = [];
+  // 连线与横轴的夹角（度）：纵轴取相对起点均线的百分比变化，横轴 1 格 = 1 个交易日
+  // tanθ = 日均涨跌幅% = (MA2/MA1 − 1) × 100 ÷ 交易日数，故与股价绝对值无关、跨股票可比
+  function slopeAngleDeg(v1, v2, days) {
+    if (!(v1 > 0) || !(days > 0) || v2 == null || !isFinite(v2)) return null;
+    return +((Math.atan(((v2 / v1) - 1) * 100 / days) * 180 / Math.PI).toFixed(4));
+  }
   function normalizeSlopeLine(x) {
     if (!x || typeof x !== 'object') return null;
     const lt = String(x.line_type || '').toLowerCase();
@@ -1461,7 +1467,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed) || ed <= sd) return null;
     const slope = Number(x.slope);
     if (!isFinite(slope)) return null;
-    return { line_type: lt, start_date: sd, end_date: ed, slope: +slope.toFixed(6) };
+    return { line_type: lt, start_date: sd, end_date: ed, slope: +slope.toFixed(4) };
   }
   // 斜率线绘图数据：起止交易日的均线值
   function slopeSeriesData() {
@@ -1473,10 +1479,12 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
       if (!arr) return;
       const v1 = arr[i1], v2 = arr[i2];
       if (v1 == null || v2 == null) return;
+      const ang = slopeAngleDeg(v1, v2, i2 - i1);
       data.push({
         value: [i1, v1, i2, v2],
         lineIndex: idx,
-        labelTxt: l.line_type.toUpperCase() + ' 斜率 ' + ((v2 - v1) / (i2 - i1)).toFixed(4)
+        labelTxt: l.line_type.toUpperCase() + ' 角度 ' +
+                  (ang == null ? '—' : ang.toFixed(2) + '°')
       });
     });
     return data;
@@ -1536,11 +1544,21 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
   // 设置斜率线（加载数据库数据时调用；ctx 提供保存接口与代码）
   chart.__setSlopeLines = function (list, ctx) {
     if (ctx) chart.__slopeCtx = ctx;
-    slopeLines = (Array.isArray(list) ? list : []).map(normalizeSlopeLine).filter(Boolean);
+    slopeLines = (Array.isArray(list) ? list : []).map(normalizeSlopeLine).filter(Boolean)
+      .map(function (l) {
+        // 统一按夹角口径重算，兼容历史按价格差（元/交易日）存储的旧斜率值
+        const arr = maOf(l.line_type);
+        if (!arr) return l;
+        const i1 = dates.indexOf(l.start_date), i2 = dates.indexOf(l.end_date);
+        if (i1 < 0 || i2 < 0 || i2 <= i1) return l;
+        const ang = slopeAngleDeg(arr[i1], arr[i2], i2 - i1);
+        return ang == null ? l : { line_type: l.line_type, start_date: l.start_date,
+                                   end_date: l.end_date, slope: ang };
+      });
     renderSlopeLines();
     notifySlopeChange();
   };
-  // 计算某均线在起止交易日之间的每日斜率
+  // 计算某均线在起止交易日之间连线与横轴的夹角（度）：tanθ = 日均涨跌幅%
   chart.__calcSlope = function (type, sd, ed) {
     const arr = maOf(type);
     if (!arr) return null;
@@ -1548,7 +1566,10 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     if (i1 < 0 || i2 < 0 || i2 <= i1) return null;
     const v1 = arr[i1], v2 = arr[i2];
     if (v1 == null || v2 == null) return null;
-    return { slope: (v2 - v1) / (i2 - i1), start_value: v1, end_value: v2, days: i2 - i1 };
+    const angle = slopeAngleDeg(v1, v2, i2 - i1);
+    if (angle == null) return null;
+    return { slope: angle, angle: angle, start_value: v1, end_value: v2, days: i2 - i1,
+             pct_per_day: +(((v2 / v1) - 1) * 100 / (i2 - i1)).toFixed(4) };
   };
   chart.__addSlopeLine = function (line) {
     const n = normalizeSlopeLine(line);
@@ -1716,7 +1737,7 @@ function openSlopeEditor(opts) {
   var card = document.createElement('div');
   card.className = 'kslope-card';
   card.innerHTML =
-    '<div class="ksl-head"><span>均线斜率</span>' +
+    '<div class="ksl-head"><span>均线斜率（角度）</span>' +
     '<button type="button" class="ksl-close" title="关闭">×</button></div>' +
     '<div class="ksl-row"><label>均线</label>' +
     '<select class="ksl-type">' +
@@ -1729,7 +1750,7 @@ function openSlopeEditor(opts) {
     '<input type="date" class="ksl-end" value="' + last + '" min="' + first + '" max="' + last + '">' +
     '</div>' +
     '<div class="ksl-actions"><button type="button" class="ksl-ok">确定</button>' +
-    '<span class="ksl-tip">点击图中斜线可删除</span></div>' +
+    '<span class="ksl-tip">角度＝连线与横轴夹角（日均涨跌幅%的反正切）</span></div>' +
     '<div class="ksl-list"></div>';
   host.appendChild(card);
 
@@ -1742,8 +1763,8 @@ function openSlopeEditor(opts) {
     }
     listEl.innerHTML = lines.map(function (l, i) {
       return '<div class="ksl-item"><span>' + l.line_type.toUpperCase() + '　' +
-        l.start_date + ' ~ ' + l.end_date + '　斜率 ' +
-        Number(l.slope).toFixed(4) + '</span>' +
+        l.start_date + ' ~ ' + l.end_date + '　角度 ' +
+        Number(l.slope).toFixed(2) + '°</span>' +
         '<button type="button" class="ksl-del" data-i="' + i + '">删除</button></div>';
     }).join('');
     listEl.querySelectorAll('.ksl-del').forEach(function (b) {
