@@ -100,36 +100,6 @@ CREATE TABLE IF NOT EXISTS `cffex_position_daily_t` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `chan_pivot_t`
---
-
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE IF NOT EXISTS `chan_pivot_t` (
-  `id` bigint NOT NULL AUTO_INCREMENT,
-  `ts_code` varchar(20) NOT NULL,
-  `pivot_seq` int NOT NULL,
-  `zd` double DEFAULT NULL,
-  `zg` double DEFAULT NULL,
-  `dd` double DEFAULT NULL,
-  `gg` double DEFAULT NULL,
-  `height` double DEFAULT NULL,
-  `start_date` varchar(8) DEFAULT NULL,
-  `end_date` varchar(8) DEFAULT NULL,
-  `n_strokes` int DEFAULT NULL,
-  `state` varchar(10) DEFAULT NULL,
-  `trend` varchar(10) DEFAULT NULL,
-  `n_pivots_total` int DEFAULT NULL,
-  `trend_type` varchar(64) DEFAULT NULL,
-  `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_code_seq` (`ts_code`,`pivot_seq`),
-  KEY `idx_code` (`ts_code`),
-  KEY `idx_date` (`end_date`)
-) ENGINE=InnoDB AUTO_INCREMENT=23106 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='缠论中枢识别结果';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
 -- Table structure for table `em_board_daily_t`
 --
 
