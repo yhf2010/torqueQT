@@ -12,6 +12,8 @@
   - MA30角度相似度：区间两端 MA30 连线与横轴的夹角（与 K线图「+测斜率」同口径），
       先对同批候选做截面 z 标准化，夹角相似度 = exp(−|Δz| / 2)，角度不可算时取中性 0.5
   - 5日均线相似度：来自 module_ma5_similarity_compare.py
+  - 结构惩罚（最近一个交易日，可叠加，每条 -5%）：
+      目标 MA5>MA30 而候选 MA5<MA30；目标 close>MA30 而候选 close<MA30
       归一化 MA5 曲线相关 / DTW 形状 / MA5 收益率相关 / 斜率拐头 / MA5-MA20 状态
   - 30日均线相似度：复用同一套均线指标（曲线相关 / DTW 形状 / 收益率相关 /
       斜率拐头），在 MA30 上计算，刻画中期趋势形态是否同步
@@ -50,6 +52,7 @@ from module_mysql_connection import get_mysql_connection, close_connection
 from module_insert_strategy_selected_record import record_selected_stocks
 import module_ma5_similarity_compare as mam
 import module_volume_rhythm_compare as vrm
+import module_similarity_score_adjust as msa
 
 
 # ---------- 常量 ----------
@@ -364,6 +367,15 @@ def find_similar_ma5(template_code: str,
         r["angle_sim"] = mam.angle_similarity(z_tpl, z_map.get(r["ts_code"]))
         r["score"] = round(W_SHAPE * r["shape_score"] + W_ANGLE * r["angle_sim"], 4)
         r["sim_angle"] = round(r["angle_sim"], 4)
+
+    # —— 结构惩罚：目标与候选最近交易日多空结构不一致时扣分（每条规则 -5%） ——
+    penalty_map = msa.structure_penalty_map(
+        template_code, [r["ts_code"] for r in results], dates[-1])
+    for r in results:
+        penalty = penalty_map.get(r["ts_code"], 0.0)
+        r["trend_penalty"] = penalty
+        if penalty:
+            r["score"] = round(r["score"] * (1 - penalty), 4)
 
     results.sort(key=lambda x: x["score"], reverse=True)
     top = results[:top_n]

@@ -510,11 +510,12 @@ select trade_date,'中证全指' as idx_name, close - open as diff from stock_in
 2.规则有效期（必填）
 
 规则内容包括：
-1. 放量突破压力位预警，需提供设置成交量条件 前 {N} 天 平均成交量的 {M} 倍 或者 涨幅超过 {N}%。
-2. 放量跌破支撑位预警，需提供设置成交量条件 前 {N} 天 平均成交量的 {M} 倍 或者 跌幅超过 {N}%。
-3. 涨跌幅异动预警，需提供设置涨跌幅条件 涨超过 {N}% ，跌超过 {M}%。
-4. 放量突破固定价格预警，需提供设置价格条件 价格超过 {N} 价格， 涨幅超过 {M} %。
-
+1. 放量突破压力位预警，需提供设置成交量条件 大于前 {N} 天 平均成交量的 {M} 倍 或者 涨幅超过 {N}%。
+2. 放量跌破支撑位预警，需提供设置成交量条件 大于前 {N} 天 平均成交量的 {M} 倍 或者 跌幅超过 {N}%。
+3. 涨跌幅异动预警，需提供设置涨跌幅条件 涨超过 {N}% 或者 跌超过 {M}%。
+4. 放量突破固定价格预警，需提供设置价格条件 收盘价超过 {N} 价格 且 涨幅超过 {M} %。
+5. 股价缩量到达支撑位预警，需提供设置成交量条件  收盘价不高于支撑位{N}% 且 成交量小于前 {N} 天平均成交量的 {M} 倍。
+6. 股价接近压力位预警，需提供设置价格条件 股价距离压力位不超过{M} %。
 
 第二部分改造为：
 
@@ -530,3 +531,279 @@ select trade_date,'中证全指' as idx_name, close - open as diff from stock_in
 
 
 在K线图左上方增加：总市值（亿元），TTM PE 指标。
+
+
+
+迭代K线图组件，增加买入卖出功能：
+1. 首先创建user_stock_trade_t 表， 用于存储用户买入卖出记录。包括：股票代码，股票名称，交易日，价格，数量（股数），交易类型（买入/卖出）。
+2. 在user_stock_trade_t 表中增加一个索引，索引字段为：股票代码，交易日， 交易类型。
+
+
+3. 当鼠标点击K线图中的任意交易日的K线时弹出一个浮动卡片，卡片内容包括：
+股票代码、 股票名称、 交易日
+操作下拉框： 1.买入 2.卖出 
+数量输入框，100股为单位，可以点击+号增加数量，点击-号减少数量。
+价格输入框，默认填写收盘价，用户可以手动输入其他价格，但是不能超过当日的最高价和最低价范围。
+填写完成后，点击【确认】按钮，将该股票名称、股票代码、交易日、价格、数量、操作类型等信息保存到数据库stock_trade_t表中，并关闭浮动卡片。
+当用户再次点击同一交易日的K线时，展示该股票的买入卖出记录。
+
+
+在导航栏-我的股票池中增加一个【模拟交易】的二级卡片页，与现有的【我的股票池】页面都为二级卡片页， 并排展示，两个卡片页可以点击切换展示。
+模拟交易页面展示用户在user_stock_trade_t表中的所有有买入记录的股票至至今的收益，支持按收益排序。点击股票行，展示该股票的K线图。注意：收益计算方法为：
+1. 对于每个股票，计算其所有买入记录的总金额（数量*价格）。
+2. 对于每个股票，计算其所有卖出记录的总金额（数量*价格）。
+3。对于暂时没有卖出记录的股票，以当前收盘价作为卖出价格。
+3. 计算该股票的收益为：（卖出总金额-买入总金额）/买入总金额。
+
+
+在我的交易卡片页右侧增加一个【收益分析】卡片页，展示用户在user_stock_trade_t表中的所有有买入记录的股票至至今的收益额和收益率，默认按收益率从高到低排序，支持按收益额或者收益率排序。每一页展示10只股票。
+
+
+
+
+在我的股票池-我的交易页面顶部展示账户浮动余额float_yu_e和可用余额available_yu_e，
+ 当用户在买入股票时，可用余额更新为：可用余额 - 买入总金额。如果可用余额不足，提示用户可用余额不足， 终止买入操作，点击确认关闭浮动卡片。
+ 当用户在卖出股票时，可用余额更新为：可用余额 + 卖出总金额。 
+ 同步更新浮动余额=可用余额 + 当前持有股票的市值（股数*最近一个交易日的收盘价）。 
+按以上逻辑，更新相关页面和代码逻辑。
+
+
+迭代K线图组件，将最高点标签和最低点标签改为可以拖拽的标签，用户可以拖拽标签到任意交易日的K线上位置，并且根据最新位置自动更新区间涨/跌幅指标。 
+
+
+在K线图功能栏增加一个 【+测斜率】的按钮，点击按钮优先从数据库中读取斜率线，如果数据库中没有斜率线，则弹出一个浮层卡片。卡片带一个下拉框，用户可以选择 ma5、ma30、ma60 等均线类型。
+带两个起点日期和终点日期的选择框，用户可以选择日期。点击确定后在K线图中展示该均线起点和终点之间的斜线和斜率。 支持添加多段均线斜率。点击均线可以【删除这条线】。
+设计json格式字符串将斜率线保存在数据库stock_line_t表中。  点击关闭按钮，关闭该卡片。
+json格式字符串示例：
+{
+    "data":[{
+    "line_type": "ma5",
+    "start_date": "2023-01-01",
+    "end_date": "2023-01-31",
+    "slope": 0.005
+}]
+}
+
+
+30日均线斜率选股
+生成一个select_ma30_xielv.py 文件， 选出满足以下条件的股票：
+1. 最近一个交易日的总市值大于100亿。
+2. 近40个交易日，每20个交易日分一段，共2段，每段ma30均线斜率均大于0小于0.1。
+3. 最近3个交易日至少有一个交易日涨幅大于5%。
+
+
+修改select_bottom_bounce.py 选股条件（需全部满足），并同步更新注释：
+1. 有效交易日 ≥ 200 日。
+2. 最新一个有市值记录的交易日总市值 total_mv ≥ 100 亿（1,000,000 万元）。
+3. 近 200 个交易日 最低收盘价 / 最高收盘价 < 50%（下跌空间足够）。
+4. 近 200 个交易日最低收盘价出现在最近 30 个交易日内。
+5. 近5个交易日，至少有3根阳线，且至少有1个交易日涨幅大于5%，且近5个交易日中涨幅最大的一天的成交量是其他交易日平均成交量的2倍以上。
+6. 剔除ST股
+
+
+----------- 中枢框识别-------
+如果股票ma5连续5个交易日波动不超过2%，则认为该5个连续K日线为一个中枢区域，在K线组件的功能栏增加一个【+中枢框】的按钮，点击按钮展示K线图中识别到的中枢区域，再次点击按钮可以删除该中枢区域。中枢区域为实时计算，不存储到数据库。
+
+
+
+
+修改run_update_history.py 文件, 按不同时间范围更新数据，相应修改【历史数据初始化】页面
+
+----拉取最近200天的数据-----
+update_stock_index_daily.py
+update_rzrq_ye_daily.py
+update_stock_daily.py
+update_stock_daily_ma5_ma30.py 
+update_stock_daily_boll.py
+update_market_index_daily.py
+update_etf_daily.py
+
+
+----拉取最近30天的数据-----
+update_stock_index_future_daily.py
+update_stock_daily_factor.py
+
+
+
+----更新最近3天的数据----
+update_stock_info_daily.py
+update_stock_daily_basic_info_daily.py
+update_stock_daily_short_strength.py
+update_exchange_market_overview.py
+update_cffex_position.py
+update_index_breadth.py
+
+----执行数据处理脚本----
+report_market_overview_metricx.py
+report_industry_heat.py
+select_newhigh_in_120d.py
+select_limitup_1d.py
+select_2wave_daily.py
+select_bottom_bounce.py
+select_high_exchange.py
+select_ma30_xielv.py
+
+
+-----初始化账号--------
+
+在stock_daily_db_ddl.sql，增加在账号表 user_login_t 中初始化账号的sql语句：
+INSERT INTO user_login_t (account, password, login_status)
+VALUES ('admin', 'a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3', 1);
+
+在 stock_daily_db_ddl.sql 中增加在账户表 user_account_t 中初始化账号的sql语句：
+INSERT INTO user_account_t (account, float_yu_e, available_yu_e)   
+VALUES ('admin', 1000000, 1000000);
+
+-------自动删除历史分析报告-------
+生成一个delete_stock_analysis_report_3d.py文件， 用于删除3天前的所有历史分析报告。
+
+
+------修改K线图组件【+监控】按钮样式------
+当该股票有生效中的监控规则时 ，【+监控】按钮边框为黄色。
+
+-----迭代中枢框识别------
+
+
+-----为个股增加量价趋势特征指标------
+生成update_stock_vol_price_feature.py, 用于计算stock_daily_t中所有股票是否放量特征和是否上涨两个特征值。
+是否放量特征的计算方法为：
+   . 当日成交额是否超过前面10个交易日平均成交额的1.5倍以上，是则为1，否则为0
+
+是否上涨特征的计算方法为：
+   . 当日收盘价是否高于开盘价，是则为1，否则为0。
+
+将股票代码、交易日、是否放量、是否上涨 保存到数据表 stock_vol_price_feature_t 中。
+注意update_stock_vol_price_feature.py 要支持指定日期范围计算，默认计算最近1个交易日的特征值。 
+
+将update_stock_vol_price_feature.py 脚本添加到run_update_history.py 中的第一批任务的最后。
+
+-------监控规则-------
+修改股票监控页面，监控信息子页面只展示最近7天的监控信息，超过7天的信息折叠起来，为监控规则页面增加分页功能，每页最多展示30条
+
+
+------量价特征相似度计算模块------
+生成一个module_stock_vol_price_feature_similarity.py 文件， 接收三个参数：目标股票代码或者名称、开始日期、结束日期。
+根据stock_vol_price_feature_t表中的数据，计算其他股票于目标股票在指定时间范围内的量价特征相似度，采用余弦相似度计算方法。
+
+----更新股东人数----
+生成一个update_stock_sharehold_num.py文件，访问tushare接口， https://tushare.pro/document/2?doc_id=166 获取目标股票的股东人数。写入stock_sharehold_num_t表中。
+1.同步更新stock_daily_db_ddl.sql 中的DDL语句。
+2.在K线图组件的指标栏展示该股票的最新的股东人数。
+3.update_stock_sharehold_num.py加入到定时任务脚本第一批任务最后。
+ 
+-----修改名称------
+将update_stock_holders.py改命为update_stock_top10_sharehold.py, 
+同步将stock_holders_t表名也改名为 stock_top10_sharehold_t， 并更新stock_daily_db_ddl.sql 中的DDL语句。
+并修改定时任务脚本的run_update_history.py 中的名称为update_stock_top10_sharehold.py。
+
+
+-----修改K线图组件------
+在K线图组件指标栏区间涨/跌幅指标后面 增加：近一年股票涨/跌幅指标
+
+
+-----余弦量价特征相似选股------
+修改【以股选股】页面，增加一个 “量价特征余弦高相似策略” ，生成一个find_cosine_vol_price_similar.py 文件， 接收三个参数：目标股票代码或者名称、开始日期、结束日期 (默认设置为最近30个交易日)、相似度阈值 (默认设置为0.85)。
+调用module_cosine_vol_price_similar.py 中的计算量价特征相似度的函数，计算其他股票于目标股票在指定时间范围内的量价特征相似度。
+返回符合条件的股票名称、代码、相似度、行业分类列表，列表第一行固定展示目标股票。 支持按相似度排序。点击股票行可以打开该股票的K线图。
+
+ -------以股选股-------
+ 将 find_dtw_vol_price_similar.py的策略名称改为 ‘DTW量价形态相似选股’，
+ 将 find_cosine_vol_price_similar.py的策略名称改为 ‘余弦量价特征相似选股’，
+ 将 find_ma5_ma30.py的策略名称改为 ‘5日均线相似选股’，
+ 相应修改【以股选股】页面和数据表中的策略名称，并在【以股选股】页面增加按策略名称筛选的功能
+
+ -----为2浪日线选股和波浪理论选股增加浪形图层标识-----
+ 迭代策略选股结果页，为2浪日线选股和波浪理2浪末3浪初策略选中的股票在K线图中增加浪形图层标识，标识为红色浪形，浪形为对应算法识别的浪形，使得可以在K线图上明显看到浪形。
+如有必要请单独增加浪形渲染脚本文件。
+
+
+--------数据清理-------
+
+表名                              日期列          最早        最晚        天数      行数
+--------------------------------------------------------------------------------------------
+backtest_task_t                  end_date      20260831  20260920      2        7
+boll_daily_t                     trade_date    20260929  20261211     49    51855
+cffex_position_daily_t           update_time   20261022  20261211     49     1125
+chan_pivot_t                     end_date      20250127  20261126    438    23105
+em_board_daily_t                 trade_date    20260919  20260919      1       41
+etf_basic_t                      list_date     -         20261216   1260     2166
+etf_daily_t                      trade_date    20260105  20261211    228   358494
+etf_line_t                       update_time   20261130  20261211     33       34
+exchange_market_overview_t       trade_date    20260916  20261211     57      339
+index_breadth_daily_t            trade_date    20250813  20261211    323     1292
+index_daily_t                    trade_date    20260120  20261211    217     1029
+index_member_t                   trade_date    20261130  20261130      1     3800
+industry_heat_daily_t            trade_date    20260918  20261211     55    27955
+market_overview_metric_daily_t   trade_date    20260508  20261211    149     1039
+my_stock_t                       selected_date 20260917  20261211     11       49
+rzrq_ye_t                        trade_date    20250725  20261211    336     1006
+stock_daily_basic_info_t         trade_date    20250106  20261211    451  2211360
+stock_daily_boll_t               trade_date    20250210  20261127    281  1369155
+stock_daily_factor_t             trade_date    20251009  20261211    223  1012697
+stock_daily_t                    trade_date    20250106  20261211    469  2375360
+stock_dfcf_industry_t            update_time   20260920  20260920    430    51304
+stock_index_daily_t              trade_date    19901219  20261211   8783    30823
+stock_index_future_daily_t       trade_date    20180911  20261211   2000     7065
+stock_index_future_delta_t       trade_date    20241101  20260807    430      430
+stock_info_t                     list_date     -         -            0     5849
+stock_line_t                     update_time   20261128  20261213    489      493
+stock_monitor_log_t              trade_date    20261127  20261211      7       12
+stock_monitor_rule_t             end_date      20261228  20270219     13       53
+stock_sharehold_num_t            end_date      20231231  20261211    328    72624
+stock_top10_sharehold_t          end_date      20260930  20260930      1   116623
+stock_vol_price_feature_t        trade_date    20261008  20261211     47   242404
+strategy_backtest_result_t       trade_date    20251114  20260831    173     7887
+strategy_result_analysis_t       update_time   20261014  20261212     10       14
+strategy_selected_stock_daily_t  selected_date 20261113  20261211     21      531
+task_run_log_t                   biz_date      20260917  20261211     14     2615
+user_account_t                   -             -         -             -        3
+user_login_t                     update_time   20261212  20261213      3        3
+user_stock_trade_t               trade_date    20261118  20261211      8       17
+
+
+关键表：
+
+- stock_daily_t ：20250106 ~ 20261211，469 个交易日，237.5 万行（主行情，约 5000 只 × 469 日）
+- stock_daily_basic_info_t ：451 天、221 万行； stock_daily_factor_t ：223 天
+- etf_daily_t ：20260105 ~ 20261211，228 天； stock_vol_price_feature_t ：20261008 起，47 天
+- stock_index_daily_t ：1990-12-19 至今，8783 天（历史最长）
+- strategy_selected_stock_daily_t ：20261113 起 21 天、531 行
+需要留意的几处统计口径：
+
+- `update_time` 类列（cffex_position_daily_t、stock_dfcf_industry_t、stock_line_t、etf_line_t、user_login_t、strategy_result_analysis_t）是 datetime，"天数"其实是 去重时间戳个数 ；例如 stock_dfcf_industry_t 的最小/最大日期都是 20260920，但去重时间戳有 430 个，日期层面只有 1 天
+- 非行情日期列：`etf_basic_t.list_date` （上市日）、`stock_monitor_rule_t.end_date` （规则失效日）、`stock_sharehold_num_t` /`stock_top10_sharehold_t` 的`end_date` （财报/股东报告期）
+- `stock_info_t.list_date` 整列为空（最早的也为 NULL），所以日期范围是空的，表内实有 5849 只股票
+- `task_run_log_t.biz_date` 有 NULL（非按日任务），14 个不同业务日期
+如果你希望按某个特定列重算某几张表（例如 stock_info_t 用`update_time` 、cffex 用实际交易日列），告诉我表名和列名即可。 
+
+
+
+生成一个delete_history_before_250d_data.py，用于删除以下表中250日前的数据
+1.etf_daily_t
+2.index_breadth_daily_t
+3.index_daily_t
+4.industry_heat_daily_t
+5.market_overview_metric_daily_t
+6.rzrq_ye_t
+7.stock_daily_basic_info_t
+8.stock_daily_boll_t
+9.stock_daily_factor_t
+10.stock_dfcf_industry_t
+11.stock_daily_t
+12.stock_index_daily_t
+13.stock_index_future_daily_t
+14.boll_daily_t
+15.stock_vol_price_feature_t
+
+
+
+---------修改中枢识别-------
+条件1: 窗口内最大波动幅度 = (窗口内 MA5 最大值 − 最小值) / 最小值 × 100 <= 1.5%
+条件2: 窗口内相邻两个交易日的ma5波动幅度= |MA5[t] − MA5[t−1]| / MA5[t−1] × 100 <= 0.5% 
+
+
+-------修改k线图组件测斜率功能-------
+迭代K线图+测斜率功能：
+1. 在【+测斜率】按钮后在弹框中均线增加 【日K】选项 。
+2. 输入开始日期、结束日期。点击确定后，如果均线类型是日K，则在K线图上展示出以开始日期开盘价为起点，结束日期收盘价为终点的线段，与以开始日期起点结束日期为终点的水平线的线段间的夹角。
+3. 如果均线类型不是日K，则在K线图上展示出以开始日期该均线值为起点，结束日期该均线值为终点的线段，与以开始日期起点结束日期为终点的水平线的线段间的夹角。

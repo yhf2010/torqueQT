@@ -19,6 +19,8 @@
      角度相似度 = exp(−|Δz| / 2)，z = 模板/候选 MA30 角度在本次候选截面内的标准分，
      角度缺失取中性 0.5（消除牛熊整体斜率平移，且对小角度差更敏感）
   6. 形态结束日若不满足「close>ma30 且 ma30 较5日前上行」的多头结构，得分 ×0.3（惩罚，不直接淘汰）
+  7. 结构惩罚（可叠加，每条 -5%）：
+     目标最近交易日 MA5>MA30 而候选 MA5<MA30；目标 close>MA30 而候选 close<MA30
 
 扫描方式：
   - 每只股票近 LOOKBACK 个交易日内，按步长5滑动窗口（含最新窗口），取最高分窗口
@@ -52,6 +54,7 @@ from module_mysql_connection import get_mysql_connection, close_connection
 from module_insert_strategy_selected_record import record_selected_stocks
 from module_cosine_vol_price_similar import resolve_target
 from module_ma5_similarity_compare import angle_similarity, angle_z_map, ma_angle_deg
+import module_similarity_score_adjust as msa
 
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
@@ -431,10 +434,15 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
     z_map = angle_z_map(angle_map)
     z_tpl = z_map.get(template_code)
 
+    # —— 结构惩罚：目标与候选最近交易日多空结构不一致时扣分（每条规则 -5%） ——
+    penalty_map = msa.structure_penalty_map(
+        template_code, [c['ts_code'] for c in cands], latest_date)
+
     for c in cands:
         best, recs = c['best'], c['recs']
         sim_angle = angle_similarity(z_tpl, z_map.get(c['ts_code']))
-        score = W_BASE * best['total'] + W_ANGLE * sim_angle
+        penalty = penalty_map.get(c['ts_code'], 0.0)
+        score = (W_BASE * best['total'] + W_ANGLE * sim_angle) * (1 - penalty)
         if score < MIN_SCORE:
             continue
         s, e = best['start_idx'], best['end_idx']
@@ -443,6 +451,7 @@ def scan_stocks(data, tpl_ma, tpl_vol, seq_len, latest_date, template_code=TEMPL
             'total_mv': c['total_mv'],
             'close': c['close'],
             'score': round(score, 4),
+            'trend_penalty': penalty,
             'raw_score': round(best['total'], 4),
             'sim_ma': round(best['sim_ma'], 4),
             'sim_vol': round(best['sim_vol'], 4),

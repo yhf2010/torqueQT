@@ -12,6 +12,8 @@
   最终相似度 = S × 0.6 + MA30角度相似度 × 0.4
       MA30 角度 = 区间两端 MA30 连线与横轴夹角 atan(日均涨跌幅%)（与 K线图「+测斜率」同口径）
       角度相似度 = exp(−|目标z − 候选z| / 2)，z 为同批样本内 MA30 角度的截面标准分
+  结构惩罚（最近一个交易日，可叠加，每条 -5%）：
+      目标 MA5>MA30 而候选 MA5<MA30；目标 close>MA30 而候选 close<MA30
 
 参数：
   target      目标股票：688213.SH / 688213 / 思特威
@@ -37,6 +39,7 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import module_cosine_vol_price_similar as cvps
+import module_similarity_score_adjust as msa
 from module_insert_strategy_selected_record import record_selected_stocks
 
 STRATEGY_NAME = '余弦量价特征相似选股'
@@ -86,6 +89,15 @@ def find_cosine_vol_price_similar(target, start=None, end=None,
 
     # top_n 取全市场，阈值过滤在下方完成
     sim, ctx = cvps.find_similar_cosine(target, start, end, top_n=10 ** 9)
+
+    # 结构惩罚：目标与候选最近交易日多空结构不一致时扣分（每条规则 -5%）
+    penalty_map = msa.structure_penalty_map(
+        ctx['ts_code'], sim['ts_code'].tolist(), ctx['end'])
+    if penalty_map:
+        sim['trend_penalty'] = sim['ts_code'].map(penalty_map).fillna(0.0)
+        sim['s_total'] = sim['s_total'] * (1 - sim['trend_penalty'])
+        sim = sim.sort_values(['s_total', 'cos_comp', 'agree'],
+                              ascending=False).reset_index(drop=True)
 
     rows = [{
         'ts_code': ctx['ts_code'],
