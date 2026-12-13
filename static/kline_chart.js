@@ -995,8 +995,9 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
   const boll = computeBoll(candle, 20, 2);   // BOLL(20,2)
   let bollOn = false;                        // 是否处于 BOLL 展示模式
 
-  // ---- 中枢区域：MA5 连续 5 个交易日波动幅度 ≤ 2% 视为一个中枢（实时计算，不落库）----
-  // 波动幅度 = (窗口内 MA5 最大值 - 最小值) / 最小值 × 100
+  // ---- 中枢区域：MA5 连续 5 个交易日同时满足两点视为一个中枢（实时计算，不落库）----
+  // 条件1：窗口内最大波动幅度 = (窗口内 MA5 最大值 - 最小值) / 最小值 × 100 ≤ 1.5%
+  // 条件2：窗口内相邻两日 MA5 波动幅度 = |MA5[t] - MA5[t-1]| / MA5[t-1] × 100 ≤ 0.5%
   function computeZhongshuZones() {
     const zones = [];
     const n = ma5.length;
@@ -1012,9 +1013,20 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
         if (v > mx) mx = v;
       }
       if (!valid || mn <= 0) continue;
-      if ((mx - mn) / mn * 100 <= 2) {
-        for (let j = i; j <= i + 4; j++) cover[j] = true;
+      // 条件1：窗口内 MA5 最大振幅 ≤ 1.5%
+      if ((mx - mn) / mn * 100 > 1.5) continue;
+      // 条件2：窗口内相邻两日 MA5 变化率均 ≤ 0.5%
+      let smooth = true;
+      for (let j = i + 1; j <= i + 4; j++) {
+        const prev = ma5[j - 1], cur = ma5[j];
+        if (prev == null || cur == null || !isFinite(prev) || !isFinite(cur) || prev <= 0) {
+          smooth = false;
+          break;
+        }
+        if (Math.abs(cur - prev) / prev * 100 > 0.5) { smooth = false; break; }
       }
+      if (!smooth) continue;
+      for (let j = i; j <= i + 4; j++) cover[j] = true;
     }
     let s = -1;
     for (let i = 0; i < n; i++) {

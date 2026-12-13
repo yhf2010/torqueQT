@@ -21,10 +21,10 @@
  14. boll_daily_t                   trade_date
 
 用法：
-  python3 delete_history_before_250d_data.py                 # 按配置区 KEEP_DAYS 保留最近 N 天
-  python3 delete_history_before_250d_data.py --dry-run       # 只统计将要删除的行数
-  python3 delete_history_before_250d_data.py --days 400      # 临时覆盖保留天数
-  python3 delete_history_before_250d_data.py --batch 20000   # 临时覆盖每批删除行数
+  python3 delete_history_data_before_350d.py                 # 按配置区 KEEP_DAYS 保留最近 N 天
+  python3 delete_history_data_before_350d.py --dry-run       # 只统计将要删除的行数
+  python3 delete_history_data_before_350d.py --days 400      # 临时覆盖保留天数
+  python3 delete_history_data_before_350d.py --batch 20000   # 临时覆盖每批删除行数
 
 说明：
   - 截止日 = 今天 − N 天（自然日），只删除该日之前的记录，当天及之后全部保留

@@ -347,11 +347,11 @@ log "========== 第六批任务：删除历史分析报告 =========="
 
 
 # 步骤34：删除历史分析报告
-log "[步骤34/34] 开始执行 删除历史分析报告 (delete_history_stock_analysis_report_3d_data.py)..."
-if ${VENV_PYTHON} delete_history_stock_analysis_report_3d_data.py >> "${LOG_DIR}/delete_history_stock_analysis_report_3d_data_${DATE}.log" 2>&1; then
-    log "[步骤34/34] ✅ 删除历史分析报告 (delete_history_stock_analysis_report_3d_data.py) 执行成功"
+log "[步骤34/34] 开始执行 删除历史分析报告 (delete_stock_analysis_report_before_3d.py)..."
+if ${VENV_PYTHON} delete_stock_analysis_report_before_3d.py >> "${LOG_DIR}/delete_stock_analysis_report_before_3d_${DATE}.log" 2>&1; then
+    log "[步骤34/34] ✅ 删除历史分析报告 (delete_stock_analysis_report_before_3d.py) 执行成功"
 else
-    log "[步骤34/34] ❌ 删除历史分析报告 (delete_history_stock_analysis_report_3d_data.py) 执行失败，停止任务"
+    log "[步骤34/34] ❌ 删除历史分析报告 (delete_stock_analysis_report_before_3d.py) 执行失败，停止任务"
     exit 1
 fi
 

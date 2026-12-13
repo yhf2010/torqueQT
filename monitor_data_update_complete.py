@@ -29,7 +29,8 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 
 # 表2 数据表监控：默认纳入数据库全部表（含 stock_daily_t，与其字段完整性表1互补）
-EXCLUDE_TABLES = set()
+# chan_pivot_t 为离线缠论中枢检测结果，无页面/接口依赖，不纳入监控
+EXCLUDE_TABLES = {'chan_pivot_t'}
 
 # 各表「当日新增」统计字段及类型（未列出的表按 trade_date(update_time) 自动发现）：
 #   ymd  → 字段为 YYYYMMDD 字符串

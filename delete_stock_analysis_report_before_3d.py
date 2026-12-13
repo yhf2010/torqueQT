@@ -11,9 +11,9 @@
 不会触碰其他目录或生成器源码。默认删除 3 天前的报告，可通过 --days 调整。
 
 用法：
-    python delete_history_stock_analysis_report_3d_data.py            # 删除 3 天前的报告
-    python delete_history_stock_analysis_report_3d_data.py --days 7   # 删除 7 天前的报告
-    python delete_history_stock_analysis_report_3d_data.py --dry-run  # 仅预览，不实际删除
+    python delete_stock_analysis_report_before_3d.py            # 删除 3 天前的报告
+    python delete_stock_analysis_report_before_3d.py --days 7   # 删除 7 天前的报告
+    python delete_stock_analysis_report_before_3d.py --dry-run  # 仅预览，不实际删除
 """
 
 import argparse
