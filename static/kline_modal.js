@@ -44,7 +44,8 @@
 
   var modal = null, body = null, titleEl = null, prevBtn = null, nextBtn = null, fsBtn = null;
   var state = { code: null, name: '', date: '', nav: null, srLoaded: false,
-                industries: [], holderTags: [], dataUrl: '', lineApi: '/api/stock_sr_levels' };
+                industries: [], holderTags: [], dataUrl: '', lineApi: '/api/stock_sr_levels',
+                wave: null };
   var bound = false;
 
   function q(sel) { return modal ? modal.querySelector(sel) : null; }
@@ -145,6 +146,7 @@
     state.date = '';
     state.nav = null;
     state.srLoaded = false;
+    state.wave = null;
     state.dataUrl = '';
     state.lineApi = '/api/stock_sr_levels';
     var bollBtn = q('[data-boll-toggle]');
@@ -200,6 +202,25 @@
   function reapplyIndexes() {
     Object.keys(activeIndexes).forEach(function (k) { applyIndex(k); });
     markIndexButtons();
+  }
+
+  // ---- 策略浪形叠加：仅 2浪日线 / 波浪理论 命中的股票，红色浪形折线 ----
+  function waveOptsValid(w) {
+    return !!(w && /2浪日线|波浪理论/.test(w.strategy || ''));
+  }
+  async function applyWave(code) {
+    var w = state.wave, inst = body && body._echart;
+    if (!inst || !inst.__setWaveOverlay) return;
+    if (!waveOptsValid(w)) { inst.__setWaveOverlay(null); return; }
+    try {
+      var url = '/api/wave_pattern?code=' + encodeURIComponent(code) +
+                '&strategy=' + encodeURIComponent(w.strategy || '') +
+                '&end=' + encodeURIComponent(w.date || '');
+      var d = await fetch(url).then(function (r) { return r.json(); });
+      if (state.code !== code) return;
+      inst = body && body._echart;
+      if (inst && inst.__setWaveOverlay) inst.__setWaveOverlay((d && d.points) || []);
+    } catch (e) { /* 浪形取数失败不影响 K 线 */ }
   }
 
   async function load(code, name) {
@@ -262,6 +283,7 @@
       }
       refreshTradeMarks(code);   // 在K线上标注已有的买(B)/卖(S)记录
       reapplyIndexes();   // 恢复已开启的指数 MA5 叠加
+      applyWave(code);    // 策略浪形叠加（2浪日线 / 波浪理论）
       // 浮层已可见，延迟校正图表尺寸
       setTimeout(function () { if (body._echart) body._echart.resize(); }, 30);
     } catch (e) {
@@ -290,6 +312,7 @@
     state.date = '';
     state.dataUrl = (opts && opts.dataUrl) || '';
     state.lineApi = (opts && opts.lineApi) || '/api/stock_sr_levels';
+    state.wave = (opts && opts.wave) || null;
     state.onTradeSaved = (opts && typeof opts.onTradeSaved === 'function') ? opts.onTradeSaved : null;
     if (window.AddToPool) AddToPool.reset();
     applyNav(opts.nav);

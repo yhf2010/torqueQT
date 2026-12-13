@@ -271,6 +271,17 @@ def build_context(records):
         'first_wave_gain': first_wave_gain,
         'broke_ma30': broke_ma30,
         'adjust_ratio': adjust_ratio,
+        # 浪形点位（供 K 线图叠加红色浪形图层）：一浪起 → 一浪顶 → 二浪底 → 当前
+        'wave_points': [
+            {'date': first_wave[0]['trade_date'],
+             'price': round(first_wave[0]['close'], 2), 'label': '1浪起'},
+            {'date': first_wave[-1]['trade_date'],
+             'price': round(first_wave[-1]['close'], 2), 'label': '1浪顶'},
+            {'date': min(adjustment, key=lambda r: r['close'])['trade_date'],
+             'price': round(min(r['close'] for r in adjustment), 2), 'label': '2浪底'},
+            {'date': records[-1]['trade_date'],
+             'price': round(records[-1]['close'], 2), 'label': '当前'},
+        ],
     })
     return ctx
 

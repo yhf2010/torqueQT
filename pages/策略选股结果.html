@@ -1403,20 +1403,29 @@ function stepKline(dir) {
   if (!target || !target.ts_code) return;
   const page = Math.floor(ni / PAGE_SIZE) + 1;
   if (page !== currentPage) { currentPage = page; render(); }
-  openKlineByCode(target.ts_code, target.stock_name || '');
+  // 浪形图层：仅 2浪日线 / 波浪理论 命中的行才叠加红色浪形
+  const stg = target.strategy || (isFsView && _fsResult ? (_fsResult.title || '') : '');
+  openKlineByCode(target.ts_code, target.stock_name || '',
+                  waveOpts(stg, target.selected_date || ''));
 }
-function openKlineByCode(code, name) {
+function waveOpts(strategy, date) {
+  if (!/2浪日线|波浪理论/.test(strategy || '')) return null;
+  return { strategy: strategy, date: date || '' };
+}
+function openKlineByCode(code, name, wave) {
   if (!code) return;
   KlineModal.open({
     code: code,
     name: name || '',
-    nav: klineNavState(code)
+    nav: klineNavState(code),
+    wave: wave || null
   });
 }
 function openKlineModal(tr) {
   const cb = tr.querySelector('input.row-cb');
   if (!cb || !cb.dataset.code) return;
-  openKlineByCode(cb.dataset.code, cb.dataset.name || '');
+  openKlineByCode(cb.dataset.code, cb.dataset.name || '',
+                  waveOpts(cb.dataset.strategy, cb.dataset.date));
 }
 
 // 首屏表头（默认策略选股结果列）；以股选股卡片页由 syncResultView 重建为相似度/行业列

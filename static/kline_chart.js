@@ -497,12 +497,44 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
     }
     chart.setOption({ yAxis: next });
   }
+  // ---- 浪形叠加（策略识别的浪：红色折线 + 浪标签） ----
+  var WAVE_COLOR = '#e11d48';
+  var wavePoints = null;
+  function waveSeries() {
+    if (!wavePoints || wavePoints.length < 2) return null;
+    var opt = chart.getOption();
+    var dates = (opt.xAxis && opt.xAxis[0] && opt.xAxis[0].data) || [];
+    if (!dates.length) return null;
+    var byDate = {};
+    wavePoints.forEach(function (p) {
+      if (p && p.date) byDate[String(p.date).replace(/-/g, '')] = p;
+    });
+    var data = [];
+    dates.forEach(function (d) {
+      var p = byDate[String(d).replace(/-/g, '')];
+      if (!p || !isFinite(+p.price)) return;
+      data.push({ value: [d, +p.price], wl: p.label || '' });
+    });
+    if (data.length < 2) return null;
+    return {
+      id: 'wave-overlay', name: '__wave__', type: 'line',
+      data: data, xAxisIndex: 0, yAxisIndex: 0,
+      showSymbol: true, symbol: 'circle', symbolSize: 7,
+      lineStyle: { color: WAVE_COLOR, width: 2.2, type: 'solid' },
+      itemStyle: { color: WAVE_COLOR, borderColor: '#fff', borderWidth: 1 },
+      label: { show: true, position: 'top', color: WAVE_COLOR, fontSize: 11,
+               fontWeight: 'bold',
+               formatter: function (p) { return (p.data && p.data.wl) || ''; } },
+      silent: true, z: 12
+    };
+  }
   function applyAll() {
     // BOLL 模式下图例/叠加切换后仍需保持「只显示BOLL」的状态
     if (chart.__bollOn && chart.__setBoll) { chart.__setBoll(true); return; }
     var opt = chart.getOption();
     var series = (opt.series || []).filter(function (s) {
       return s.name !== '__trend__' && s.name !== '__forecast__' &&
+             s.name !== '__wave__' &&
              String(s.id || '').indexOf('idx-') !== 0;
     });
     trends.forEach(function (t, i) { series.push(trendSeries(t, i)); });
@@ -511,6 +543,8 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
       var s = overlaySeries(k);
       if (s) series.push(s);
     });
+    var ws = waveSeries();
+    if (ws) series.push(ws);
     chart.setOption({ series: series }, { replaceMerge: ['series'] });
     applyOverlayAxis(series);
     build();
@@ -519,6 +553,16 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
   chart.__setIndexOverlay = function (key, cfg) {
     if (!cfg) delete indexOverlays[key];
     else indexOverlays[key] = cfg;
+    applyAll();
+  };
+  // 浪形叠加：points = [{date, price, label}]（策略页传入，2浪日线 / 波浪理论）
+  chart.__setWaveOverlay = function (points) {
+    wavePoints = (points && points.length >= 2)
+      ? points.filter(function (p) { return p && p.date && isFinite(+p.price); })
+              .map(function (p) {
+                return { date: String(p.date), price: +p.price, label: p.label || '' };
+              })
+      : null;
     applyAll();
   };
   function removeTrend(idx) {

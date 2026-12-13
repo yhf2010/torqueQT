@@ -3842,6 +3842,27 @@ def _fmt_date(d):
     return f"{d[:4]}-{d[4:6]}-{d[6:8]}" if d and len(d) == 8 else d
 
 
+@app.route('/api/wave_pattern')
+def api_wave_pattern():
+    """浪形点位：按策略返回该股票在指定交易日前的浪形折线点。
+
+    参数：code 股票代码；strategy 策略名（可空，空则取该股票最近一次入库策略）；
+          end 浪形识别截止交易日（YYYYMMDD，可空则取最新交易日）。
+    返回：{code, strategy, phase, desc, points: [{date, price, label}]}
+    仅「2浪日线选股」「波浪理论2浪末/3浪初」两种策略有点位，其余返回空数组。
+    """
+    code = request.args.get('code', '').strip()
+    if not code:
+        return jsonify({'points': [], 'error': '缺少 code 参数'}), 400
+    try:
+        from module_wave_pattern import get_wave_points
+        data = get_wave_points(code, request.args.get('strategy', ''),
+                               request.args.get('end', ''))
+    except Exception as exc:
+        return jsonify({'points': [], 'error': str(exc)}), 500
+    return jsonify(data)
+
+
 @app.route('/api/kline')
 def api_kline():
     """返回个股最近 KLINE_DAYS 个交易日前复权日K及策略选中标记。"""
