@@ -503,7 +503,7 @@ def main():
         template_code, template_name, template_industry = resolve_template_code(args.code)
     except (ValueError, RuntimeError) as e:
         print(f"❌ {e}")
-        return
+        sys.exit(1)
 
     target_date = get_target_date()
     print("=" * 80)
@@ -525,7 +525,7 @@ def main():
     data = read_candidates(start_date, end_date)
     if not data:
         print("❌ 未获取到候选数据，退出")
-        return
+        sys.exit(1)
 
     # 3. 滑动窗口扫描（模板股票自身不参与排名，结果列表首行固定展示目标股票）
     result = [r for r in scan_stocks(data, tpl_ma, tpl_vol, seq_len, end_date, template_code,
@@ -560,4 +560,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

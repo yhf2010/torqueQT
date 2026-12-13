@@ -27,7 +27,8 @@
 
 用法：
   python3 find_ma5_shape_similar.py 688213.SH --start 20260101 --end 20260630 --top 10
-  python3 find_ma5_shape_similar.py 688213.SH --start 2026-01-01 --end 2026-06-30
+  python3 find_ma5_shape_similar.py 思特威 --start 2026-01-01 --end 2026-06-30
+（模板股票可填 6 位代码、带后缀代码或股票名称）
 
 作为模块调用：
   from find_ma5_shape_similar import find_similar_ma5
@@ -36,6 +37,7 @@
 
 import argparse
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
@@ -68,6 +70,26 @@ STRATEGY_NAME = '5日均线相似选股'
 
 def _norm_date(d: str) -> str:
     return str(d).replace("-", "").strip()
+
+
+def _resolve_template_code(value: str) -> str:
+    """模板股票输入（带后缀代码 / 6位代码 / 股票名称）→ ts_code。
+
+    名称解析复用 module_cosine_vol_price_similar.resolve_target；多只同名时抛 ValueError。
+    """
+    key = (value or "").strip()
+    if not key:
+        raise ValueError("缺少模板股票代码或名称")
+    if re.fullmatch(r"\d{6}\.(?:SH|SZ|BJ)", key.upper()):
+        return key.upper()
+    from module_cosine_vol_price_similar import resolve_target
+    conn = get_mysql_connection()
+    if not conn:
+        raise RuntimeError("数据库连接失败")
+    try:
+        return resolve_target(key, conn)[0]
+    finally:
+        close_connection(conn)
 
 
 def _seed_start(start: str) -> str:
@@ -289,7 +311,7 @@ def find_similar_ma5(template_code: str,
     start, end = _norm_date(start_date), _norm_date(end_date)
     if start > end:
         raise ValueError(f"开始日期 {start} 晚于结束日期 {end}")
-    template_code = template_code.upper().strip()
+    template_code = _resolve_template_code(template_code)
 
     dates, grouped, name_map = load_market_panel(template_code, start, end)
     if template_code not in grouped:
@@ -394,12 +416,18 @@ def main() -> None:
 
     if args.top <= 0:
         print("❌ --top 必须大于 0")
-        return
+        sys.exit(1)
+
+    try:
+        template_code = _resolve_template_code(args.template)
+    except (ValueError, RuntimeError) as exc:
+        print(f"❌ 模板股票解析失败：{exc}", file=sys.stderr)
+        sys.exit(1)
 
     print("=" * 80)
     print("🔍 5日均线+成交量节奏相似度选股（模板股票 vs 全市场）")
     print("=" * 80)
-    print(f"  模板股票: {args.template}")
+    print(f"  目标股票: {template_code}")
     print(f"  日期区间: {args.start} ~ {args.end}")
     print(f"  评分公式: 综合相似度 = {W_SHAPE}×(原形态综合分) + {W_ANGLE}×MA30角度相似度")
     print(f"            原形态综合分 = {WEIGHT_MA5}×5日均线 + {WEIGHT_MA30}×30日均线 "
@@ -409,14 +437,14 @@ def main() -> None:
 
     try:
         top_stocks = find_similar_ma5(
-            args.template, args.start, args.end, top_n=args.top)
+            template_code, args.start, args.end, top_n=args.top)
     except Exception as exc:
         print(f"❌ 计算失败：{exc}", file=sys.stderr)
-        return
+        sys.exit(1)
 
     if not top_stocks:
         print("\n⚠️ 没有可比较的股票（模板数据缺失或全市场共同交易日不足）")
-        return
+        sys.exit(1)
 
     end_date = _norm_date(args.end)
 
