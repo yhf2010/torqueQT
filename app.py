@@ -635,6 +635,31 @@ def api_my_stocks_remove():
     return jsonify(result)
 
 
+@app.route('/api/my_stocks/top', methods=['POST'])
+def api_my_stocks_top():
+    """功能：将股票池中的某只股票置顶/取消置顶（置顶行始终排在列表第一行，可多只，按置顶时间倒序）。
+
+    方法：POST
+    参数：body 参数 ts_code、pinned（True 置顶 / False 取消置顶，默认 True）
+    返回：JSON {ok, ts_code, pinned, top_time} / {error}
+
+    仅做请求转发与响应，业务逻辑由 calc_my_stock.set_top_stock() 封装。
+    请求体：{ts_code: '600000.SH', pinned: true}（account 取当前登录 session）"""
+    data = request.get_json(silent=True) or {}
+    account = (session.get('account') or '').strip()
+    if not account:
+        return jsonify({'error': '未登录'}), 401
+    ts_code = data.get('ts_code') or ''
+    pinned = data.get('pinned', True)
+
+    from calc_my_stock import set_top_stock
+    result = set_top_stock(account, ts_code, bool(pinned))
+
+    if 'error' in result:
+        return jsonify(result), 500
+    return jsonify(result)
+
+
 @app.route('/stock')
 def stock_detail():
     """功能：返回 pages/ 下的个股K线详情页（股票代码由 ?code= 提供，前端解析）。

@@ -6,13 +6,16 @@
 
 职责：
   1. 建表 my_stock_t（若不存在）；
-  2. 查询指定账号下所有股票；
-  3. 从 stock_daily_t 实时计算区间收益指标（最高价/最低价/最大涨幅/最大跌幅/至今涨幅）。
+  2. 查询指定账号下所有股票（置顶行优先）；
+  3. 从 stock_daily_t 实时计算区间收益指标（最高价/最低价/最大涨幅/最大跌幅/至今涨幅）；
+  4. 置顶/取消置顶股票池中的股票（置顶行始终排在第一行）。
 
 供 app.py 的 /api/my_stocks 接口调用，app.py 仅做请求转发与响应。
 """
 
 from module_mysql_connection import get_mysql_connection, close_connection
+
+from datetime import datetime
 
 CREATE_TABLE_SQL = """
     CREATE TABLE IF NOT EXISTS my_stock_t (
@@ -24,6 +27,8 @@ CREATE_TABLE_SQL = """
       buy_price DECIMAL(10,3) DEFAULT NULL COMMENT '买入价格',
       strategy_name VARCHAR(128) DEFAULT NULL COMMENT '入选策略名称',
       note VARCHAR(255) DEFAULT NULL COMMENT '备注',
+      is_top TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否置顶：1置顶 0普通',
+      top_time DATETIME DEFAULT NULL COMMENT '置顶时间（置顶行按此倒序）',
       create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
       update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
       UNIQUE KEY uk_account_stock (account, ts_code)
@@ -36,10 +41,22 @@ ALTER_ADD_BUY_PRICE_SQL = """
     ADD COLUMN buy_price DECIMAL(10,3) DEFAULT NULL COMMENT '买入价格' AFTER selected_date
 """
 
+# 兼容已建表：置顶标记与置顶时间
+ALTER_ADD_IS_TOP_SQL = """
+    ALTER TABLE my_stock_t
+    ADD COLUMN is_top TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否置顶：1置顶 0普通' AFTER note
+"""
+
+ALTER_ADD_TOP_TIME_SQL = """
+    ALTER TABLE my_stock_t
+    ADD COLUMN top_time DATETIME DEFAULT NULL COMMENT '置顶时间（置顶行按此倒序）' AFTER is_top
+"""
+
 SELECT_STOCKS_SQL = """
-    SELECT account, ts_code, stock_name, selected_date, buy_price, strategy_name, note
+    SELECT account, ts_code, stock_name, selected_date, buy_price, strategy_name, note,
+           is_top, top_time
     FROM my_stock_t WHERE account = %s
-    ORDER BY selected_date DESC, ts_code
+    ORDER BY is_top DESC, top_time DESC, selected_date DESC, ts_code
 """
 
 # 批量加入股票池：buy_price 取入选日收盘价，已存在则更新
@@ -66,6 +83,8 @@ FUTURE_CLOSES_SQL = """
 def get_account_stocks(account):
     """查询指定账号的股票池，并从 stock_daily_t 实时计算区间收益指标。
 
+    排序：置顶行优先（按置顶时间倒序），其余按入选日期倒序。
+
     参数：
       account: 账号
 
@@ -79,10 +98,11 @@ def get_account_stocks(account):
     try:
         with conn.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
-            try:
-                cursor.execute(ALTER_ADD_BUY_PRICE_SQL)
-            except Exception:
-                pass  # 列已存在，忽略
+            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL):
+                try:
+                    cursor.execute(sql)
+                except Exception:
+                    pass  # 列已存在，忽略
 
             cursor.execute(SELECT_STOCKS_SQL, (account,))
             stocks = list(cursor.fetchall())
@@ -107,6 +127,8 @@ def get_account_stocks(account):
                     'buy_price': float(s['buy_price']) if s.get('buy_price') else None,
                     'strategy_name': s.get('strategy_name'),
                     'note': s.get('note'),
+                    'is_top': int(s.get('is_top') or 0),
+                    'top_time': str(s['top_time']) if s.get('top_time') else None,
                     'base_close': round(base_close, 2) if base_close else None,
                     'latest_close': round(closes[-1], 2) if closes else None,
                     'max_close': round(max(closes), 2) if closes else None,
@@ -151,10 +173,11 @@ def add_to_my_stocks(account, stocks):
     try:
         with conn.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
-            try:
-                cursor.execute(ALTER_ADD_BUY_PRICE_SQL)
-            except Exception:
-                pass  # 列已存在，忽略
+            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL):
+                try:
+                    cursor.execute(sql)
+                except Exception:
+                    pass  # 列已存在，忽略
 
             count = 0
             for s in stocks:
@@ -212,6 +235,56 @@ def remove_from_my_stocks(account, ts_codes):
                 count += cursor.rowcount
             conn.commit()
         return {'ok': True, 'count': count}
+    except Exception as e:
+        return {'error': str(e)}
+    finally:
+        close_connection(conn)
+
+
+UPDATE_TOP_SQL = """
+    UPDATE my_stock_t SET is_top = %s, top_time = %s
+    WHERE account = %s AND ts_code = %s
+"""
+
+
+def set_top_stock(account, ts_code, pinned=True):
+    """将股票池中的某只股票置顶/取消置顶。
+
+    置顶行在列表中始终排在最前（多只置顶时按置顶时间倒序）。
+
+    参数：
+      account: 账号
+      ts_code: 股票代码
+      pinned:  True 置顶 / False 取消置顶
+
+    返回：
+      {'ok': True, 'ts_code': ..., 'pinned': bool, 'top_time': ...} 或 {'error': '...'}
+    """
+    if not account:
+        return {'error': '账号不能为空'}
+    ts_code = (ts_code or '').strip()
+    if not ts_code:
+        return {'error': '股票代码不能为空'}
+
+    conn = get_mysql_connection()
+    if not conn:
+        return {'error': '数据库连接失败'}
+
+    try:
+        top_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S') if pinned else None
+        with conn.cursor() as cursor:
+            for sql in (ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL):
+                try:
+                    cursor.execute(sql)
+                except Exception:
+                    pass  # 列已存在，忽略
+            cursor.execute(UPDATE_TOP_SQL,
+                           (1 if pinned else 0, top_time, account, ts_code))
+            if cursor.rowcount == 0:
+                return {'error': '该股票不在股票池中'}
+            conn.commit()
+        return {'ok': True, 'ts_code': ts_code, 'pinned': bool(pinned),
+                'top_time': top_time}
     except Exception as e:
         return {'error': str(e)}
     finally:

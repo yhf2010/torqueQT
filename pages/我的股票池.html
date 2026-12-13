@@ -96,6 +96,12 @@
   td input[type="checkbox"], th input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }
   /* 自增序号列 */
   th.seq-col, td.seq-col { text-align: center; color: #888; width: 52px; }
+  /* 置顶列：★ 已置顶 / ☆ 未置顶 */
+  th.pin-col, td.pin-col { text-align: center; width: 44px; padding-left: 4px; padding-right: 4px; }
+  .pin-btn { background: none; border: none; cursor: pointer; padding: 0 2px;
+             font-size: 16px; line-height: 1; color: #c3c9d2; }
+  .pin-btn:hover { color: #1a73e8; }
+  .pin-btn.on { color: #f5a623; }
   /* 行点击弹出K线浮层 */
   tbody tr.data-row { cursor: pointer; }
   .kline-loading { text-align: center; padding: 40px; color: #888; font-size: 14px; }
@@ -344,6 +350,7 @@ function renderTable() {
 
   let html = '<table><thead><tr>';
   html += '<th><input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)"></th>';
+  html += '<th class="pin-col" title="点击★将股票置顶到第一行">置顶</th>';
   html += '<th class="seq-col">序号</th>';
   html += '<th class="left">股票代码</th><th class="left">股票名称</th>';
   html += '<th>入选日期</th><th>入选价</th><th>至今收盘</th>';
@@ -357,6 +364,11 @@ function renderTable() {
   pageRows.forEach((r, idx) => {
     html += '<tr class="data-row">';
     html += '<td><input type="checkbox" class="row-cb" data-code="' + r.ts_code + '" data-name="' + (r.stock_name||'').replace(/"/g,'&quot;') + '"></td>';
+    const isTop = Number(r.is_top) === 1;
+    html += '<td class="pin-col"><button type="button" class="pin-btn' + (isTop ? ' on' : '') + '"'
+          + ' title="' + (isTop ? '取消置顶' : '置顶到第一行') + '"'
+          + ' onclick="event.stopPropagation();toggleTop(\'' + r.ts_code + '\')">'
+          + (isTop ? '★' : '☆') + '</button></td>';
     html += '<td class="seq-col">' + (start + idx + 1) + '</td>';
     html += '<td class="left">' + r.ts_code + '</td>';
     html += '<td class="left">' + (r.stock_name || '') + heldStar(r.ts_code) + '</td>';
@@ -492,10 +504,14 @@ function resetFilters() {
   renderTable();
 }
 
-// 返回按当前排序字段排好序的记录（先筛选后排序；null 值始终排末尾）
+// 返回按当前排序字段排好序的记录（先筛选后排序；置顶行始终在最前，null 值始终排末尾）
 function sortedRows() {
   const rows = filteredRows();
-  if (!_sortKey) return rows;
+  // 置顶行优先（多只置顶按置顶时间倒序），不参与表头排序
+  const pinned = rows.filter(r => Number(r.is_top) === 1);
+  const others = rows.filter(r => Number(r.is_top) !== 1);
+  pinned.sort((a, b) => String(b.top_time || '').localeCompare(String(a.top_time || '')));
+  if (!_sortKey) return pinned.concat(others);
   const dir = _sortDir === 'asc' ? 1 : -1;
   const getVal = (r) => {
     if (_sortKey === 'sss') {
@@ -505,13 +521,34 @@ function sortedRows() {
     const v = r[_sortKey];
     return (v == null || v === '') ? null : Number(v);
   };
-  return rows.sort((a, b) => {
+  others.sort((a, b) => {
     const va = getVal(a), vb = getVal(b);
     if (va == null && vb == null) return 0;
     if (va == null) return 1;
     if (vb == null) return -1;
     return (va - vb) * dir;
   });
+  return pinned.concat(others);
+}
+
+// ---- 置顶：点击 ★/☆ 切换，置顶后该行固定排在列表第一行 ----
+async function toggleTop(code) {
+  const row = ROWS.find(r => r.ts_code === code);
+  if (!row) return;
+  const pinned = !(Number(row.is_top) === 1);
+  try {
+    const d = await fetch('/api/my_stocks/top', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ts_code: code, pinned: pinned})
+    }).then(r => r.json());
+    if (d.error) { alert(d.error); return; }
+    row.is_top = pinned ? 1 : 0;
+    row.top_time = d.top_time || null;
+    currentPage = 1;
+    renderTable();
+  } catch (e) {
+    alert('置顶操作失败，请重试');
+  }
 }
 
 // 批量预取全部股票的短线强弱得分（分批 ≤200 只）
