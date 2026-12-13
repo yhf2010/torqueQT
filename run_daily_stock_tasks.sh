@@ -183,11 +183,11 @@ else
 fi
 
 # 步骤17：十大股东/十大流通股东数据更新
-log "[步骤17/34] 开始执行 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py)..."
-if ${VENV_PYTHON} update_stock_top10_sharehold.py >> "${LOG_DIR}/update_stock_top10_sharehold_${DATE}.log" 2>&1; then
-    log "[步骤17/34] ✅ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行成功"
+log "[步骤17/34] 开始执行 十大股东/十大流通股东数据 (update_stock_sharehold_top10.py)..."
+if ${VENV_PYTHON} update_stock_sharehold_top10.py >> "${LOG_DIR}/update_stock_sharehold_top10_${DATE}.log" 2>&1; then
+    log "[步骤17/34] ✅ 十大股东/十大流通股东数据 (update_stock_sharehold_top10.py) 执行成功"
 else
-    log "[步骤17/34] ❌ 十大股东/十大流通股东数据 (update_stock_top10_sharehold.py) 执行失败，停止任务"
+    log "[步骤17/34] ❌ 十大股东/十大流通股东数据 (update_stock_sharehold_top10.py) 执行失败，停止任务"
     exit 1
 fi
 

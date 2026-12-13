@@ -263,8 +263,8 @@
         <button class="kline-modal-sr" type="button" data-sr-add="res" title="新增压力线">+ 压力</button>
         <button class="kline-modal-sr" type="button" data-sr-add="sup" title="新增支撑线">+ 支撑</button>
         <button class="kline-modal-sr" type="button" data-trend-add="1" title="新增趋势线">+趋势</button>
-        <button class="kline-modal-sr" type="button" id="forecastToolBtn" title="预测未来走势画线">+画预测线</button>
-        <button class="kline-modal-sr" type="button" id="slopeToolBtn" title="均线斜率测量">+测斜率</button>
+        <button class="kline-modal-sr" type="button" id="forecastToolBtn" title="预测未来走势画线">画预测线</button>
+        <button class="kline-modal-sr" type="button" id="slopeToolBtn" title="均线斜率测量">测斜率</button>
         <button class="kline-modal-sr kline-idx-btn" type="button" id="zhongshuToggleBtn" title="显示/隐藏 MA5 连续5日振幅≤1.5% 且相邻日波动≤0.5% 的中枢区域">+中枢框</button>
         <button class="kline-modal-fs" type="button" title="全屏">⛶</button>
         <button class="kline-modal-close" type="button" data-close-kline title="关闭">×</button>
@@ -592,13 +592,13 @@ document.getElementById('monitorAlertBtn').addEventListener('click', function ()
   MonitorAlert.open({ ts_code: _klineModalCode, stock_name: _klineModalName, onSaved: refreshMonitorBtn });
 });
 
-// 【+测斜率】按钮：打开均线斜率测量卡片
+// 【+测斜率】按钮：打开/收起均线斜率测量卡片与角度图
 document.getElementById('slopeToolBtn').addEventListener('click', function () {
   const code = _klineModalCode;
   const chart = code ? _klineCharts[code] : null;
-  if (!code || !chart || !window.KlineChart || !KlineChart.openSlopeEditor) return;
-  KlineChart.openSlopeEditor({ host: klineModalBody, chart: chart, code: code,
-                               lineApi: '/api/stock_sr_levels' });
+  if (!code || !chart || !window.KlineChart || !KlineChart.toggleSlopeEditor) return;
+  KlineChart.toggleSlopeEditor({ host: klineModalBody, chart: chart, code: code,
+                                 lineApi: '/api/stock_sr_levels' });
 });
 
 // 右上角：加入我的股票池

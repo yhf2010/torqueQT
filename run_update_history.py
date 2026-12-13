@@ -18,7 +18,7 @@
     python run_update_history.py --days 300              # 兼容旧调用：三组统一用 300 天
     python run_update_history.py --start 20250101 --end 20251210   # 指定精确区间（覆盖分组）
     python run_update_history.py --only update_stock_daily.py,update_etf_daily.py
-    python run_update_history.py --skip update_stock_top10_sharehold.py
+    python run_update_history.py --skip update_stock_sharehold_top10.py
     python run_update_history.py --fail-fast             # 任一步失败立即停止（默认失败继续）
     python run_update_history.py --dry-run               # 只打印执行计划
 """

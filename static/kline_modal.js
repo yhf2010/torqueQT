@@ -31,8 +31,8 @@
     '        <button class="kline-modal-sr" type="button" data-sr-add="res" title="新增压力线">+ 压力</button>' +
     '        <button class="kline-modal-sr" type="button" data-sr-add="sup" title="新增支撑线">+ 支撑</button>' +
     '        <button class="kline-modal-sr" type="button" data-trend-add="1" title="新增趋势线">+趋势</button>' +
-    '        <button class="kline-modal-sr" type="button" data-forecast-add="1" title="预测未来走势画线">+画预测线</button>' +
-    '        <button class="kline-modal-sr" type="button" data-slope-tool="1" title="均线斜率测量">+测斜率</button>' +
+    '        <button class="kline-modal-sr" type="button" data-forecast-add="1" title="预测未来走势画线">画预测线</button>' +
+    '        <button class="kline-modal-sr" type="button" data-slope-tool="1" title="均线斜率测量">测斜率</button>' +
     '        <button class="kline-modal-sr kline-idx-btn" type="button" data-zhongshu-toggle="1" title="显示/隐藏 MA5 连续5日振幅≤1.5% 且相邻日波动≤0.5% 的中枢区域">+中枢框</button>' +
     '        <button class="kline-modal-fs" type="button" title="全屏">⛶</button>' +
     '        <button class="kline-modal-close" type="button" data-close-kline title="关闭">×</button>' +
@@ -753,11 +753,11 @@
         if (chart && chart.__forecastBegin) chart.__forecastBegin();
         return;
       }
-      // 顶部「+测斜率」：打开均线斜率测量卡片（数据库中的斜率线已在加载时绘制）
+      // 顶部「+测斜率」：打开/收起均线斜率测量卡片与角度图（数据库中的斜率线在打开时显示）
       if (e.target.closest('[data-slope-tool]')) {
-        if (chart && window.KlineChart && KlineChart.openSlopeEditor) {
-          KlineChart.openSlopeEditor({ host: body, chart: chart,
-                                       code: state.code, lineApi: state.lineApi });
+        if (chart && window.KlineChart && KlineChart.toggleSlopeEditor) {
+          KlineChart.toggleSlopeEditor({ host: body, chart: chart,
+                                         code: state.code, lineApi: state.lineApi });
         }
         return;
       }

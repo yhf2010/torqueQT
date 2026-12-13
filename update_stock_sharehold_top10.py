@@ -12,11 +12,11 @@
   - holder_scope='total'：十大股东
 
 用法:
-  python update_stock_top10_sharehold.py                    # 最新报告期，两类股东都拉取
-  python update_stock_top10_sharehold.py --scope float      # 仅十大流通股东
-  python update_stock_top10_sharehold.py --scope total      # 仅十大股东
-  python update_stock_top10_sharehold.py --period 20260630
-  python update_stock_top10_sharehold.py --periods 4        # 回补最近 4 个报告期
+  python update_stock_sharehold_top10.py                    # 最新报告期，两类股东都拉取
+  python update_stock_sharehold_top10.py --scope float      # 仅十大流通股东
+  python update_stock_sharehold_top10.py --scope total      # 仅十大股东
+  python update_stock_sharehold_top10.py --period 20260630
+  python update_stock_sharehold_top10.py --periods 4        # 回补最近 4 个报告期
 """
 
 import argparse

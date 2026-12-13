@@ -1106,7 +1106,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     return '总市值 ' + mv + '　股东人数 ' + hn + '　TTM PE ' + pe;
   })();
 
-  // 近一年涨跌幅（后端 basic.year_pct：最近收盘 vs 一年前最近交易日收盘）
+  // 近一年涨跌幅（后端 basic.year_pct：最近收盘 vs 220 个交易日前收盘）
   const yearText = (function () {
     const p = (basic && basic.year_pct != null && isFinite(basic.year_pct)) ? Number(basic.year_pct) : null;
     if (p == null) return '　　{yflat|近一年涨幅 —}';
@@ -1338,7 +1338,11 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
         showSymbol: false, smooth: true, z: 3,
         lineStyle: { width: 1, color: '#f5c542' }, itemStyle: { color: '#f5c542' } },
       { name: '成交额', type: 'bar', data: amountBars, xAxisIndex: 1, yAxisIndex: 1,
-        barWidth: '70%' }
+        barWidth: '70%' },
+      // 均线测斜率角度图：常驻空系列，避免后续 setOption 追加系列不生效
+      { id: 'slope-lines', name: '均线斜率', type: 'custom', z: 4,
+        xAxisIndex: 0, yAxisIndex: 0, data: [],
+        renderItem: slopeRenderItem }
     ]
   }, true);
   // 十字光标移动时同步左上角均线数值
@@ -1499,8 +1503,10 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     });
   };
   // ---- 均线斜率线（+测斜率） ----
-  // 支持 ma5/ma10/ma20/ma30/ma60，可保存多段；点击图中斜线可删除
-  const SLOPE_TYPES = ['ma5', 'ma10', 'ma20', 'ma30', 'ma60'];
+  // 支持 日K 与 ma5/ma10/ma20/ma30/ma60，可保存多段；点击图中斜线可删除
+  const SLOPE_TYPES = ['dayk', 'ma5', 'ma10', 'ma20', 'ma30', 'ma60'];
+  // 斜率线段用独立 line 系列绘制（与趋势线同款），便于在 K 线图上直接看到线段
+  const SLOPE_SEG_NAME = '__slope_seg__';
   const maCache = { 5: ma5, 30: ma30 };
   function maOf(type) {
     const period = parseInt(String(type || '').toLowerCase().replace(/^ma/, ''), 10);
@@ -1508,7 +1514,28 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     if (!maCache[period]) maCache[period] = calcMA(period);
     return maCache[period];
   }
+  // 起点/终点取值：日K → 起始日开盘价、结束日收盘价；均线 → 起止日的均线值
+  function slopeValue(type, idx, which) {
+    if (idx == null || idx < 0 || idx >= rows.length) return null;
+    if (type === 'dayk') {
+      const r = rows[idx];
+      if (!r || !r.ohlc) return null;
+      const v = which === 'end' ? r.ohlc[1] : r.ohlc[0];   // ohlc = [开, 收, 最低, 最高]
+      return (v == null || !isFinite(v)) ? null : +v;
+    }
+    const arr = maOf(type);
+    if (!arr) return null;
+    const v = arr[idx];
+    return (v == null || !isFinite(v)) ? null : +v;
+  }
+  function slopeTypeLabel(type) {
+    return type === 'dayk' ? '日K' : String(type).toUpperCase();
+  }
   let slopeLines = [];
+  // 角度图整体显隐（【+测斜率】按钮再次点击时隐藏，数据保留）
+  let slopeVisible = true;
+  // 当前测量的角度预览（不落库，仅用于在K线位置绘制角度图层）
+  let slopePreview = null;
   // 连线与横轴的夹角（度）：纵轴取相对起点均线的百分比变化，横轴 1 格 = 1 个交易日
   // tanθ = 日均涨跌幅% = (MA2/MA1 − 1) × 100 ÷ 交易日数，故与股价绝对值无关、跨股票可比
   function slopeAngleDeg(v1, v2, days) {
@@ -1525,58 +1552,141 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     if (!isFinite(slope)) return null;
     return { line_type: lt, start_date: sd, end_date: ed, slope: +slope.toFixed(4) };
   }
-  // 斜率线绘图数据：起止交易日的均线值
+  // 斜率线绘图数据：日K 取开/收盘价，均线取起止日均线值（含当前测量预览，不落库）
   function slopeSeriesData() {
     const data = [];
-    slopeLines.forEach(function (l, idx) {
+    const pushLine = function (l, idx, isPreview) {
       const i1 = dates.indexOf(l.start_date), i2 = dates.indexOf(l.end_date);
       if (i1 < 0 || i2 < 0 || i2 <= i1) return;
-      const arr = maOf(l.line_type);
-      if (!arr) return;
-      const v1 = arr[i1], v2 = arr[i2];
+      const v1 = slopeValue(l.line_type, i1, 'start');
+      const v2 = slopeValue(l.line_type, i2, 'end');
       if (v1 == null || v2 == null) return;
       const ang = slopeAngleDeg(v1, v2, i2 - i1);
       data.push({
-        value: [i1, v1, i2, v2],
-        lineIndex: idx,
-        labelTxt: l.line_type.toUpperCase() + ' 角度 ' +
+        value: [l.start_date, v1, l.end_date, v2],
+        lineIndex: isPreview ? -1 : idx,
+        isPreview: !!isPreview,
+        angleTxt: ang == null ? '' : (ang >= 0 ? '+' : '') + ang.toFixed(2) + '°',
+        labelTxt: slopeTypeLabel(l.line_type) + ' 与横轴夹角 ' +
                   (ang == null ? '—' : ang.toFixed(2) + '°')
       });
-    });
+    };
+    slopeLines.forEach(function (l, idx) { pushLine(l, idx, false); });
+    if (slopePreview) pushLine(slopePreview, -1, true);
     return data;
   }
+  // 斜率线段：与趋势线一致用独立 line 系列绘制（实线，可点击删除）
+  function slopeSegSeries(l, idx, isPreview) {
+    const i1 = dates.indexOf(l.start_date), i2 = dates.indexOf(l.end_date);
+    if (i1 < 0 || i2 < 0 || i2 <= i1) return null;
+    const v1 = slopeValue(l.line_type, i1, 'start');
+    const v2 = slopeValue(l.line_type, i2, 'end');
+    if (v1 == null || v2 == null) return null;
+    const color = isPreview ? '#38bdf8' : '#f59e0b';
+    return {
+      id: 'slope-seg-' + (isPreview ? 'preview' : idx),
+      name: SLOPE_SEG_NAME, type: 'line',
+      data: [[l.start_date, v1], [l.end_date, v2]],
+      xAxisIndex: 0, yAxisIndex: 0, z: 6,
+      showSymbol: true, symbol: 'circle', symbolSize: 5,
+      lineStyle: { color: color, width: 2, type: isPreview ? 'dashed' : 'solid' },
+      itemStyle: { color: color, borderColor: '#111', borderWidth: 1 }
+    };
+  }
+  // 角度弧线/水平参考线/角度文字（custom 系列，按 K 线坐标定位，随缩放平移）
+  function slopeRenderItem(params, api) {
+    const empty = { type: 'group', children: [] };
+    const raw = (params.data && Array.isArray(params.data.value)) ? params.data.value : [];
+    const x1 = raw[0], y1 = raw[1], x2 = raw[2], y2 = raw[3];
+    if (x1 == null || x2 == null || y1 == null || y2 == null) return empty;
+    const p1 = api.coord([x1, y1]);
+    const p2 = api.coord([x2, y2]);
+    if (!p1 || !p2) return empty;
+    if (!isFinite(p1[0]) || !isFinite(p1[1]) || !isFinite(p2[0]) || !isFinite(p2[1])) return empty;
+    const dx = p2[0] - p1[0];
+    const dy = p2[1] - p1[1];                 // 屏幕坐标：向上为负
+    const angRad = Math.atan2(-dy, dx);       // 连线与横轴的实际夹角（弧度）
+    const r = Math.max(18, Math.min(48, Math.abs(dx) / 4));
+    const arcPts = [];
+    const steps = 24;
+    for (let k = 0; k <= steps; k++) {
+      const t = angRad * k / steps;
+      arcPts.push([p1[0] + r * Math.cos(t), p1[1] - r * Math.sin(t)]);
+    }
+    const mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    const lx = p1[0] + (r + 14) * Math.cos(angRad / 2);
+    const ly = p1[1] - (r + 14) * Math.sin(angRad / 2);
+    const isPreview = !!(params.data && params.data.isPreview);
+    const mainColor = isPreview ? '#38bdf8' : '#f59e0b';
+    const accColor = isPreview ? '#7dd3fc' : '#f5c542';
+    return {
+      type: 'group',
+      children: [
+        // 0° 横轴（从 O 点水平向右）
+        { type: 'line',
+          shape: { x1: p1[0], y1: p1[1], x2: p2[0], y2: p1[1] },
+          style: { stroke: '#8b96a6', lineWidth: 1, fill: 'none', lineDash: [3, 3] } },
+        // 夹角弧线
+        { type: 'polyline', shape: { points: arcPts },
+          style: { stroke: accColor, lineWidth: 1.6, fill: 'none' } },
+        { type: 'circle', shape: { cx: p1[0], cy: p1[1], r: 2.5 },
+          style: { fill: mainColor } },
+        { type: 'circle', shape: { cx: p2[0], cy: p2[1], r: 2.5 },
+          style: { fill: mainColor } },
+        // 角度数值（标在弧线开口处）
+        { type: 'text',
+          style: { text: (params.data && params.data.angleTxt) || '',
+                   x: lx, y: ly, fill: accColor,
+                   fontSize: 12, fontWeight: 'bold', textVerticalAlign: 'middle' } },
+        // 测量对象 + 角度说明
+        { type: 'text',
+          style: { text: (params.data && params.data.labelTxt) || '',
+                   x: mid[0], y: mid[1] - 8, fill: mainColor,
+                   fontSize: 10, textAlign: 'center', textVerticalAlign: 'bottom' } }
+      ]
+    };
+  }
+  // 角度图层显隐：按当前选择的均线与起止日期，在对应K线位置绘制角度示意（不落库）
+  chart.__showSlopeAngle = function (type, sd, ed) {
+    if (chart.isDisposed && chart.isDisposed()) return false;
+    const res = chart.__calcSlope ? chart.__calcSlope(type, sd, ed) : null;
+    if (!res) { chart.__hideSlopeAngle(); return false; }
+    slopePreview = { line_type: String(type).toLowerCase(), start_date: sd, end_date: ed };
+    renderSlopeLines();
+    return true;
+  };
+  chart.__hideSlopeAngle = function () {
+    if (!slopePreview) return;
+    slopePreview = null;
+    renderSlopeLines();
+  };
+  // 重绘斜率图层：线段（line 系列，同趋势线）+ 角度弧线与文字（custom 系列）
   function renderSlopeLines() {
     if (chart.isDisposed && chart.isDisposed()) return;
-    chart.setOption({
-      series: [{
-        id: 'slope-lines', name: '均线斜率', type: 'custom', z: 4,
-        xAxisIndex: 0, yAxisIndex: 0,
-        data: slopeSeriesData(),
-        renderItem: function (params, api) {
-          const v = params.value || [];
-          const p1 = api.coord([v[0], v[1]]);
-          const p2 = api.coord([v[2], v[3]]);
-          const mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
-          return {
-            type: 'group',
-            children: [
-              { type: 'line',
-                shape: { x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1] },
-                style: { stroke: '#f59e0b', lineWidth: 1.6, fill: 'none',
-                         lineDash: [5, 3] } },
-              { type: 'circle', shape: { cx: p1[0], cy: p1[1], r: 2.5 },
-                style: { fill: '#f59e0b' } },
-              { type: 'circle', shape: { cx: p2[0], cy: p2[1], r: 2.5 },
-                style: { fill: '#f59e0b' } },
-              { type: 'text',
-                style: { text: (params.data && params.data.labelTxt) || '',
-                         x: mid[0], y: mid[1] - 6, fill: '#f5c542', fontSize: 10,
-                         textAlign: 'center', textVerticalAlign: 'bottom' } }
-            ]
-          };
-        }
-      }]
+    const opt = chart.getOption();
+    const series = (opt.series || []).filter(function (s) {
+      return s && s.name !== SLOPE_SEG_NAME;
     });
+    if (slopeVisible) {
+      slopeLines.forEach(function (l, idx) {
+        const s = slopeSegSeries(l, idx, false);
+        if (s) series.push(s);
+      });
+      if (slopePreview) {
+        const s = slopeSegSeries(slopePreview, -1, true);
+        if (s) series.push(s);
+      }
+    }
+    // 常驻 custom 系列：整体重建定义，确保 replaceMerge 之后仍能画角度弧线
+    const angleSeries = {
+      id: 'slope-lines', name: '均线斜率', type: 'custom', z: 4,
+      xAxisIndex: 0, yAxisIndex: 0,
+      data: slopeVisible ? slopeSeriesData() : [],
+      renderItem: slopeRenderItem
+    };
+    const ai = series.findIndex(function (s) { return s && s.id === 'slope-lines'; });
+    if (ai >= 0) series[ai] = angleSeries; else series.push(angleSeries);
+    chart.setOption({ series: series }, { replaceMerge: ['series'] });
   }
   function saveSlopeLines() {
     const ctx = chart.__slopeCtx;
@@ -1603,24 +1713,22 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     slopeLines = (Array.isArray(list) ? list : []).map(normalizeSlopeLine).filter(Boolean)
       .map(function (l) {
         // 统一按夹角口径重算，兼容历史按价格差（元/交易日）存储的旧斜率值
-        const arr = maOf(l.line_type);
-        if (!arr) return l;
         const i1 = dates.indexOf(l.start_date), i2 = dates.indexOf(l.end_date);
         if (i1 < 0 || i2 < 0 || i2 <= i1) return l;
-        const ang = slopeAngleDeg(arr[i1], arr[i2], i2 - i1);
+        const ang = slopeAngleDeg(slopeValue(l.line_type, i1, 'start'),
+                                  slopeValue(l.line_type, i2, 'end'), i2 - i1);
         return ang == null ? l : { line_type: l.line_type, start_date: l.start_date,
                                    end_date: l.end_date, slope: ang };
       });
     renderSlopeLines();
     notifySlopeChange();
   };
-  // 计算某均线在起止交易日之间连线与横轴的夹角（度）：tanθ = 日均涨跌幅%
+  // 计算某均线（或日K）起止日连线与横轴的夹角（度）：tanθ = 日均涨跌幅%
   chart.__calcSlope = function (type, sd, ed) {
-    const arr = maOf(type);
-    if (!arr) return null;
     const i1 = dates.indexOf(sd), i2 = dates.indexOf(ed);
     if (i1 < 0 || i2 < 0 || i2 <= i1) return null;
-    const v1 = arr[i1], v2 = arr[i2];
+    const v1 = slopeValue(type, i1, 'start');
+    const v2 = slopeValue(type, i2, 'end');
     if (v1 == null || v2 == null) return null;
     const angle = slopeAngleDeg(v1, v2, i2 - i1);
     if (angle == null) return null;
@@ -1630,11 +1738,18 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
   chart.__addSlopeLine = function (line) {
     const n = normalizeSlopeLine(line);
     if (!n) return false;
-    const dup = slopeLines.some(function (l) {
+    const dupIdx = slopeLines.findIndex(function (l) {
       return l.line_type === n.line_type && l.start_date === n.start_date &&
              l.end_date === n.end_date;
     });
-    if (dup) return false;
+    // 同一均线 + 同一区间：视为重新测量，刷新角度值而非报错
+    if (dupIdx >= 0) {
+      slopeLines[dupIdx] = n;
+      renderSlopeLines();
+      saveSlopeLines();
+      notifySlopeChange();
+      return 'updated';
+    }
     slopeLines.push(n);
     renderSlopeLines();
     saveSlopeLines();
@@ -1648,13 +1763,25 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     saveSlopeLines();
     notifySlopeChange();
   };
-  // 点击图中斜率线：确认后删除
+  // 角度图整体显隐：【+测斜率】按钮再次点击时隐藏（数据保留，不删除）
+  chart.__setSlopeVisible = function (on) {
+    slopeVisible = !!on;
+    renderSlopeLines();
+  };
+  chart.__isSlopeVisible = function () { return slopeVisible; };
+  // 点击图中斜率线段（或角度图层）：确认后删除（预览线不可删）
   chart.on('click', function (p) {
-    if (!p || p.dataIndex == null) return;
-    if (p.seriesId !== 'slope-lines' && p.seriesName !== '均线斜率') return;
-    const idx = (p.data && typeof p.data.lineIndex === 'number') ? p.data.lineIndex : -1;
-    if (idx < 0) return;
-    if (window.confirm('删除这条均线斜率线？')) chart.__deleteSlopeLine(idx);
+    if (!p) return;
+    const sid = String(p.seriesId || '');
+    let idx = -1;
+    if (sid.indexOf('slope-seg-') === 0) {
+      const tail = sid.slice('slope-seg-'.length);
+      idx = (tail === 'preview') ? -1 : Number(tail);
+    } else if (sid === 'slope-lines' || p.seriesName === '均线斜率') {
+      idx = (p.data && typeof p.data.lineIndex === 'number') ? p.data.lineIndex : -1;
+    }
+    if (!(idx >= 0)) return;
+    if (window.confirm('删除这条斜率线？')) chart.__deleteSlopeLine(idx);
   });
 
   container._echart = chart;
@@ -1759,11 +1886,12 @@ function ensureSlopeStyle() {
     'padding:3px 6px;min-width:0;}' +
     '.kslope-card .ksl-start,.kslope-card .ksl-end{flex:1;}' +
     '.kslope-card .ksl-actions{display:flex;align-items:center;justify-content:space-between;' +
-    'margin-top:8px;}' +
-    '.kslope-card .ksl-ok{background:#1a73e8;border:none;color:#fff;border-radius:4px;' +
-    'padding:4px 14px;cursor:pointer;font-size:12px;}' +
+    'gap:8px;margin-top:8px;}' +
+    '.kslope-card .ksl-ok{flex:0 0 auto;white-space:nowrap;background:#1a73e8;border:none;color:#fff;' +
+    'border-radius:4px;padding:4px 14px;cursor:pointer;font-size:12px;}' +
     '.kslope-card .ksl-ok:hover{background:#2b82f6;}' +
-    '.kslope-card .ksl-tip{color:#7c8796;font-size:11px;}' +
+    '.kslope-card .ksl-tip{flex:1;min-width:0;text-align:right;color:#7c8796;font-size:10px;' +
+    'line-height:1.3;}' +
     '.kslope-card .ksl-list{margin-top:8px;border-top:1px solid #26303c;' +
     'padding-top:6px;max-height:150px;overflow:auto;}' +
     '.kslope-card .ksl-item{display:flex;align-items:center;justify-content:space-between;' +
@@ -1793,11 +1921,12 @@ function openSlopeEditor(opts) {
   var card = document.createElement('div');
   card.className = 'kslope-card';
   card.innerHTML =
-    '<div class="ksl-head"><span>均线斜率（角度）</span>' +
+    '<div class="ksl-head"><span>斜率测量（角度）</span>' +
     '<button type="button" class="ksl-close" title="关闭">×</button></div>' +
     '<div class="ksl-row"><label>均线</label>' +
     '<select class="ksl-type">' +
-      '<option value="ma5">MA5</option><option value="ma10">MA10</option>' +
+      '<option value="dayk">日K</option>' +
+      '<option value="ma5" selected>MA5</option><option value="ma10">MA10</option>' +
       '<option value="ma20">MA20</option><option value="ma30">MA30</option>' +
       '<option value="ma60">MA60</option></select></div>' +
     '<div class="ksl-row"><label>区间</label>' +
@@ -1806,7 +1935,7 @@ function openSlopeEditor(opts) {
     '<input type="date" class="ksl-end" value="' + last + '" min="' + first + '" max="' + last + '">' +
     '</div>' +
     '<div class="ksl-actions"><button type="button" class="ksl-ok">确定</button>' +
-    '<span class="ksl-tip">角度＝连线与横轴夹角（日均涨跌幅%的反正切）</span></div>' +
+    '<span class="ksl-tip">蓝虚线＝当前测量，确定后橙色实线；再点【测斜率】隐藏</span></div>' +
     '<div class="ksl-list"></div>';
   host.appendChild(card);
 
@@ -1818,7 +1947,8 @@ function openSlopeEditor(opts) {
       return;
     }
     listEl.innerHTML = lines.map(function (l, i) {
-      return '<div class="ksl-item"><span>' + l.line_type.toUpperCase() + '　' +
+      return '<div class="ksl-item"><span>' +
+        (l.line_type === 'dayk' ? '日K' : l.line_type.toUpperCase()) + '　' +
         l.start_date + ' ~ ' + l.end_date + '　角度 ' +
         Number(l.slope).toFixed(2) + '°</span>' +
         '<button type="button" class="ksl-del" data-i="' + i + '">删除</button></div>';
@@ -1833,7 +1963,24 @@ function openSlopeEditor(opts) {
   function closeEditor() {
     if (chart.__onSlopeChange === refreshList) chart.__onSlopeChange = null;
     if (card.parentNode) card.parentNode.removeChild(card);
+    // 关闭卡片时同步移除角度示意图层
+    if (chart.__hideSlopeAngle) chart.__hideSlopeAngle();
   }
+  // 按当前「均线 / 起止日期」刷新角度示意图层（O 点＝起始日，横轴＝0 水平线，B 点＝结束日）
+  function updateSchematic() {
+    var t = card.querySelector('.ksl-type').value;
+    var sd = card.querySelector('.ksl-start').value;
+    var ed = card.querySelector('.ksl-end').value;
+    if (!sd || !ed || ed <= sd) { if (chart.__hideSlopeAngle) chart.__hideSlopeAngle(); return; }
+    if (!chart.__showSlopeAngle) return;
+    chart.__showSlopeAngle(t, sd, ed);
+  }
+  ['.ksl-type', '.ksl-start', '.ksl-end'].forEach(function (sel) {
+    var el = card.querySelector(sel);
+    if (!el) return;
+    el.addEventListener('change', updateSchematic);
+    el.addEventListener('input', updateSchematic);
+  });
   card.querySelector('.ksl-close').addEventListener('click', closeEditor);
   card.querySelector('.ksl-ok').addEventListener('click', function () {
     var type = card.querySelector('.ksl-type').value;
@@ -1845,13 +1992,38 @@ function openSlopeEditor(opts) {
     if (!res) { alert('所选区间的均线数据不足，请调整日期'); return; }
     var ok = chart.__addSlopeLine({ line_type: type, start_date: sd, end_date: ed,
                                     slope: res.slope });
-    if (ok === false) { alert('该均线区间的斜率线已存在'); return; }
+    if (ok === false) { alert('斜率线保存失败，请检查所选区间'); return; }
     refreshList();
+    // 已保存为正式斜率线（橙色），移除蓝色预览，避免重复绘制
+    if (chart.__hideSlopeAngle) chart.__hideSlopeAngle();
   });
   chart.__onSlopeChange = refreshList;
   refreshList();
+  // 打开卡片即按默认区间展示角度示意图层
+  updateSchematic();
+}
+
+// 【+测斜率】按钮开关：卡片已展开 → 关闭卡片并取消角度图展示；
+// 未展开 → 显示角度图并打开测量卡片（已有斜率线数据不做删除）
+function toggleSlopeEditor(opts) {
+  opts = opts || {};
+  var host = opts.host, chart = opts.chart;
+  if (!host || !chart || !chart.__addSlopeLine) return;
+  var card = host.querySelector('.kslope-card');
+  if (card) {
+    // 复用卡片关闭逻辑（解绑刷新回调、移除卡片、移除角度示意图层）
+    var closeBtn = card.querySelector('.ksl-close');
+    if (closeBtn) closeBtn.click();
+    else if (card.parentNode) card.parentNode.removeChild(card);
+    if (chart.__hideSlopeAngle) chart.__hideSlopeAngle();
+    if (chart.__setSlopeVisible) chart.__setSlopeVisible(false);
+    return;
+  }
+  if (chart.__setSlopeVisible) chart.__setSlopeVisible(true);
+  openSlopeEditor(opts);
 }
 
 window.KlineChart = { render: renderInlineChart, isStrategyOn: readStrategyOn,
-                      renderTitle: renderTitle, openSlopeEditor: openSlopeEditor };
+                      renderTitle: renderTitle, openSlopeEditor: openSlopeEditor,
+                      toggleSlopeEditor: toggleSlopeEditor };
 })();

@@ -226,7 +226,11 @@ def query_db(sql, params=None):
 
 @app.route('/login', methods=['GET', 'POST'])
 def login_page():
-    """登录页面：GET 返回登录页，POST 验证账号密码并设置 session。"""
+    """功能：登录页面：GET 返回登录页，POST 验证账号密码并设置 session。
+
+    方法：GET / POST
+    参数：query/body 参数 account、password
+    返回：HTML 页面 pages/登录.html；JSON {ok, error}"""
     if request.method == 'GET':
         return send_from_directory(PAGE_DIR, '登录.html')
     data = request.get_json(silent=True) or {}
@@ -245,7 +249,11 @@ def login_page():
 
 @app.route('/logout')
 def logout():
-    """退出登录：清除 session 并重定向到登录页。"""
+    """功能：退出登录：清除 session 并重定向到登录页。
+
+    方法：GET
+    参数：无
+    返回：302 重定向到登录页 '/login'"""
     account = session.get('account')
     if account:
         from calc_user_login import update_login_status
@@ -256,59 +264,86 @@ def logout():
 
 @app.route('/api/current_user')
 def api_current_user():
-    """返回当前登录账号（供前端导航栏展示）。"""
+    """功能：返回当前登录账号（供前端导航栏展示）。
+
+    方法：GET
+    参数：无
+    返回：JSON {account}"""
     account = session.get('account')
     return jsonify({'account': account})
 
 
 @app.route('/favicon.ico')
 def favicon():
-    """浏览器标签页小图标（默认从站点根路径请求 ico）。"""
+    """功能：浏览器标签页小图标（默认从站点根路径请求 ico）。
+
+    方法：GET
+    参数：无
+    返回：静态文件 static/favicon.ico（image/x-icon）"""
     return send_from_directory(os.path.join(app.root_path, 'static'),
                                'favicon.ico', mimetype='image/x-icon')
 
 
 @app.route('/')
 def index():
-    """首页：股市箴言转盘（免登录）。"""
+    """功能：首页：股市箴言转盘（免登录）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/index.html"""
     return send_from_directory(PAGE_DIR, 'index.html')
 
 
 @app.route('/strategy')
 def strategy_page():
-    """选股策略页：策略列表+手风琴详情（需登录）。"""
+    """功能：选股策略页：策略列表+手风琴详情（需登录）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/选股策略.html"""
     return send_from_directory(PAGE_DIR, '选股策略.html')
 
 
 @app.route('/about')
 def about_page():
-    """关于我们：项目介绍页面。"""
+    """功能：关于我们：项目介绍页面。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/关于我们.html"""
     return send_from_directory(PAGE_DIR, '关于我们.html')
 
 
 @app.route('/etf')
 def etf_page():
-    """ETF 专区：展示全市场 ETF 基础信息与最新日线行情。"""
+    """功能：ETF 专区：展示全市场 ETF 基础信息与最新日线行情。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/ETF专区.html"""
     return send_from_directory(PAGE_DIR, 'ETF专区.html')
 
 
 @app.route('/api/etf_data')
 def api_etf_data():
-    """返回 ETF 基础信息 + 最新交易日日线行情，支持按交易所/分类/管理人/名称筛选。
+    """功能：返回 ETF 基础信息 + 最新交易日日线行情，支持按交易所/分类/管理人/名称筛选。
+
+    方法：GET
+    参数：query/body 参数 exchange、keyword、manager、category1、category2
+    返回：JSON {error, trade_date, count, etfs}
 
     查询参数：
-      exchange ：交易所筛选（SH / SZ / 空为全部）
-      category1：一级分类（etf_basic_t.category_level_1）
-      category2：二级分类（etf_basic_t.category_level_2）
-      manager  ：管理人名称模糊搜索
-      keyword  ：ETF 简称/跟踪指数名模糊搜索
-    响应：
-      {trade_date, count, etfs: [{ts_code, csname, index_name, mgr_name,
-                                  list_date, etf_type, category_level_1,
-                                  category_level_2, close, pct_chg,
-                                  vol, amount, pre_close, change}]}
-      列表按最新交易日成交量（vol）从高到低排序。
-    """
+          exchange ：交易所筛选（SH / SZ / 空为全部）
+          category1：一级分类（etf_basic_t.category_level_1）
+          category2：二级分类（etf_basic_t.category_level_2）
+          manager  ：管理人名称模糊搜索
+          keyword  ：ETF 简称/跟踪指数名模糊搜索
+        响应：
+          {trade_date, count, etfs: [{ts_code, csname, index_name, mgr_name,
+                                      list_date, etf_type, category_level_1,
+                                      category_level_2, close, pct_chg,
+                                      vol, amount, pre_close, change}]}
+          列表按最新交易日成交量（vol）从高到低排序。"""
     exchange = (request.args.get('exchange') or '').strip().upper()
     keyword = (request.args.get('keyword') or '').strip()
     manager = (request.args.get('manager') or '').strip()
@@ -374,10 +409,13 @@ def api_etf_data():
 
 @app.route('/api/etf_categories')
 def api_etf_categories():
-    """返回 ETF 一级/二级分类及数量，供 ETF 专区筛选框使用。
+    """功能：返回 ETF 一级/二级分类及数量，供 ETF 专区筛选框使用。
 
-    响应：{levels: [{name, count, children: [{name, count}]}]}，按数量降序。
-    """
+    方法：GET
+    参数：无
+    返回：JSON {levels, error}
+
+    响应：{levels: [{name, count, children: [{name, count}]}]}，按数量降序。"""
     rows = query_db("""
         SELECT category_level_1 AS l1, category_level_2 AS l2, COUNT(*) AS cnt
         FROM etf_basic_t
@@ -400,7 +438,11 @@ def api_etf_categories():
 
 @app.route('/api/etf_kline')
 def api_etf_kline():
-    """返回 ETF 最近 400 个交易日的日K数据（etf_daily_t），用于 ETF 专区 K 线浮层。"""
+    """功能：返回 ETF 最近 400 个交易日的日K数据（etf_daily_t），用于 ETF 专区 K 线浮层。
+
+    方法：GET
+    参数：query/body 参数 code
+    返回：JSON {ts_code, stock_name, klines, vols, amounts, marks, basic, error}"""
     code = (request.args.get('code') or '').strip().upper()
     if not code:
         return jsonify({'error': '缺少 code 参数'}), 400
@@ -445,7 +487,11 @@ def api_etf_kline():
 
 @app.route('/api/etf_managers')
 def api_etf_managers():
-    """返回 ETF 管理人去重列表（按旗下 ETF 数量降序），供筛选框下拉提示。"""
+    """功能：返回 ETF 管理人去重列表（按旗下 ETF 数量降序），供筛选框下拉提示。
+
+    方法：GET
+    参数：无
+    返回：JSON {error, managers}"""
     conn = get_mysql_connection()
     if not conn:
         return jsonify({'error': '数据库连接失败'}), 503
@@ -467,34 +513,53 @@ def api_etf_managers():
 
 @app.route('/backtest')
 def backtest_page():
-    """策略选股结果查询页面。"""
+    """功能：策略选股结果查询页面。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/策略选股结果.html"""
     return send_from_directory(PAGE_DIR, '策略选股结果.html')
 
 
 @app.route('/backtest_analysis')
 def backtest_analysis_page():
-    """策略回测页面（开发中）。"""
+    """功能：策略回测页面（开发中）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/策略回测.html"""
     return send_from_directory(PAGE_DIR, '策略回测.html')
 
 
 @app.route('/my_stocks')
 def my_stocks_page():
-    """我的股票池页面。"""
+    """功能：我的股票池页面。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/我的股票池.html"""
     return send_from_directory(PAGE_DIR, '我的股票池.html')
 
 
 @app.route('/strategy_analysis')
 def strategy_analysis_page():
-    """策略结果分析页面（各策略 10 日平均涨幅柱状图）。"""
+    """功能：策略结果分析页面（各策略 10 日平均涨幅柱状图）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/策略结果分析.html"""
     return send_from_directory(PAGE_DIR, '策略结果分析.html')
 
 
 @app.route('/api/my_stocks')
 def api_my_stocks():
-    """查询用户股票池中所有股票的区间收益指标。
+    """功能：查询用户股票池中所有股票的区间收益指标。
 
-    仅做请求转发与响应，业务逻辑由 calc_my_stock.get_account_stocks() 封装。
-    """
+    方法：GET
+    参数：无
+    返回：JSON {error}；JSON（结构见实现说明）
+
+    仅做请求转发与响应，业务逻辑由 calc_my_stock.get_account_stocks() 封装。"""
     account = (session.get('account') or '').strip()
     if not account:
         return jsonify({'error': '未登录'}), 401
@@ -509,7 +574,11 @@ def api_my_stocks():
 
 @app.route('/api/my_stocks/check')
 def api_my_stocks_check():
-    """检查股票是否已在当前账号的股票池中（K线浮层初始化按钮状态用）。"""
+    """功能：检查股票是否已在当前账号的股票池中（K线浮层初始化按钮状态用）。
+
+    方法：GET
+    参数：query/body 参数 ts_code
+    返回：JSON {ok, in_pool}"""
     account = (session.get('account') or '').strip()
     ts_code = (request.args.get('ts_code') or '').strip().upper()
     if not account or not ts_code:
@@ -521,12 +590,14 @@ def api_my_stocks_check():
 
 @app.route('/api/my_stocks/add', methods=['POST'])
 def api_my_stocks_add():
-    """批量将股票加入用户股票池。
+    """功能：批量将股票加入用户股票池。
+
+    方法：POST
+    参数：query/body 参数 stocks
+    返回：JSON {error}；JSON（结构见实现说明）
 
     仅做请求转发与响应，业务逻辑由 calc_my_stock.add_to_my_stocks() 封装。
-
-    请求体：{account: 'luckboy', stocks: [{ts_code, stock_name, selected_date, strategy_name}, ...]}
-    """
+    请求体：{account: 'luckboy', stocks: [{ts_code, stock_name, selected_date, strategy_name}, ...]}"""
     data = request.get_json(silent=True) or {}
     account = (session.get('account') or '').strip()
     if not account:
@@ -543,10 +614,13 @@ def api_my_stocks_add():
 
 @app.route('/api/my_stocks/remove', methods=['POST'])
 def api_my_stocks_remove():
-    """从用户股票池移除股票。仅做请求转发与响应。
+    """功能：从用户股票池移除股票。仅做请求转发与响应。
 
-    请求体：{ts_codes: [ts_code, ...]}（account 取当前登录 session）
-    """
+    方法：POST
+    参数：query/body 参数 ts_codes
+    返回：JSON {error}；JSON（结构见实现说明）
+
+    请求体：{ts_codes: [ts_code, ...]}（account 取当前登录 session）"""
     data = request.get_json(silent=True) or {}
     account = (session.get('account') or '').strip()
     if not account:
@@ -563,13 +637,21 @@ def api_my_stocks_remove():
 
 @app.route('/stock')
 def stock_detail():
-    """返回 pages/ 下的个股K线详情页（股票代码由 ?code= 提供，前端解析）。"""
+    """功能：返回 pages/ 下的个股K线详情页（股票代码由 ?code= 提供，前端解析）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/个股详情.html"""
     return send_from_directory(PAGE_DIR, '个股详情.html')
 
 
 @app.route('/stock-detail')
 def stock_detail_page():
-    """个股数据详情页：展示单只股票某交易日的完整字段快照。"""
+    """功能：个股数据详情页：展示单只股票某交易日的完整字段快照。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/个股数据详情.html"""
     return send_from_directory(PAGE_DIR, '个股数据详情.html')
 
 
@@ -616,19 +698,31 @@ def _resolve_analyzer_input(raw: str):
 
 @app.route('/analyzer')
 def analyzer_page():
-    """智能分析页：输入股票代码生成个股走势分析报告。"""
+    """功能：智能分析页：输入股票代码生成个股走势分析报告。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/智能分析.html"""
     return send_from_directory(PAGE_DIR, '智能分析.html')
 
 
 @app.route('/analyzer/report/<path:fname>')
 def analyzer_report(fname):
-    """提供 pages/stock_analyzer 目录下已生成的分析报告。"""
+    """功能：提供 pages/stock_analyzer 目录下已生成的分析报告。
+
+    方法：GET
+    参数：路径参数 fname（报告文件名，仅取 basename）
+    返回：HTML 报告文件 pages/stock_analyzer/<fname>；文件不存在时 404"""
     return send_from_directory(ANALYZER_DIR, fname)
 
 
 @app.route('/api/stock_analyzer/reports')
 def api_stock_analyzer_reports():
-    """列出 pages/stock_analyzer 目录下已保存的分析报告，按日期倒序返回。"""
+    """功能：列出 pages/stock_analyzer 目录下已保存的分析报告，按日期倒序返回。
+
+    方法：GET
+    参数：无
+    返回：JSON {ok, reports}"""
     items = []
     if os.path.isdir(ANALYZER_DIR):
         for fname in os.listdir(ANALYZER_DIR):
@@ -655,8 +749,11 @@ def api_stock_analyzer_reports():
 
 @app.route('/api/stock_analyzer/reports', methods=['DELETE'])
 def api_stock_analyzer_reports_delete():
-    """批量删除已保存的分析报告。请求体 {fnames: [...]}，fname 仅允许 .html 文件，
-    且必须落在 ANALYZER_DIR 目录下（防止路径穿越）。"""
+    """功能：批量删除已保存的分析报告。请求体 {fnames: [...]}，fname 仅允许 .html 文件， 且必须落在 ANALYZER_DIR 目录下（防止路径穿越）。
+
+    方法：DELETE
+    参数：query/body 参数 fnames、fname
+    返回：JSON {ok, deleted, skipped, failed, error}"""
     data = request.get_json(force=True, silent=True) or {}
     fnames = data.get('fnames') or data.get('fname') or []
     if isinstance(fnames, str):
@@ -799,7 +896,11 @@ _TASKS = AnalyzerTaskManager(workers=2)
 
 @app.route('/api/stock_analyzer', methods=['POST'])
 def api_stock_analyzer():
-    """调用 stock_analyzer 生成个股多维度分析报告，HTML 落盘到 pages/stock_analyzer。"""
+    """功能：调用 stock_analyzer 生成个股多维度分析报告，HTML 落盘到 pages/stock_analyzer。
+
+    方法：POST
+    参数：query/body 参数 code
+    返回：JSON {ok, task_id, code, name, error, candidates}"""
     data = request.get_json(silent=True) or {}
     raw = (data.get('code') or '').strip()
     if not raw:
@@ -839,7 +940,11 @@ def api_stock_analyzer():
 
 @app.route('/api/stock_analyzer/status', methods=['GET'])
 def api_stock_analyzer_status():
-    """查询智能分析后台任务状态：pending / running / done / error。"""
+    """功能：查询智能分析后台任务状态：pending / running / done / error。
+
+    方法：GET
+    参数：query/body 参数 task_id
+    返回：JSON {ok, task_id, status, code, name, url, error}"""
     tid = (request.args.get('task_id') or '').strip()
     if not tid:
         return jsonify({'ok': False, 'error': '缺少 task_id'}), 400
@@ -859,10 +964,13 @@ def api_stock_analyzer_status():
 
 @app.route('/api/stock_analyzer/image_ocr', methods=['POST'])
 def api_stock_analyzer_image_ocr():
-    """上传股票截图，调用 module_stock_graph_orc.py 识别图中股票名称/代码。
+    """功能：上传股票截图，调用 module_stock_graph_orc.py 识别图中股票名称/代码。
 
-    返回 {ok, stocks:[{ts_code, stock_name, raw, source, score}], codes:[...]}
-    """
+    方法：POST
+    参数：multipart 表单文件字段 image（股票截图）
+    返回：JSON {ok, stocks, codes} / {ok, error}
+
+    返回 {ok, stocks:[{ts_code, stock_name, raw, source, score}], codes:[...]}"""
     f = request.files.get('image')
     if not f or not f.filename:
         return jsonify({'ok': False, 'error': '请选择要识别的股票图片'}), 400
@@ -910,8 +1018,11 @@ def api_stock_analyzer_image_ocr():
 
 @app.route('/api/stock_list')
 def api_stock_list():
-    """返回某交易日全市场股票列表 JSON（成交额/总市值/流通市值已换算为亿元，保留1位小数）。
-    前端按总市值/股息率/换手率/成交额区间过滤、按字段排序、分页展示（每页30条）。"""
+    """功能：返回某交易日全市场股票列表 JSON（成交额/总市值/流通市值已换算为亿元，保留1位小数）。 前端按总市值/股息率/换手率/成交额区间过滤、按字段排序、分页展示（每页30条）。
+
+    方法：GET
+    参数：query/body 参数 date
+    返回：JSON {trade_date, count, items, error}"""
     date = request.args.get('date', '').strip()
     if not date:
         # 未传 date 时自动取全市场最新交易日
@@ -961,36 +1072,55 @@ def api_stock_list():
 
 @app.route('/cron')
 def cron_monitor():
-    """任务与数据监控页：展示当天定时任务（run_daily_stock_tasks.sh）执行情况。"""
+    """功能：任务与数据监控页：展示当天定时任务（run_daily_stock_tasks.sh）执行情况。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/任务与数据监控.html"""
     return send_from_directory(PAGE_DIR, '任务与数据监控.html')
 
 
 @app.route('/data-monitor')
 def data_monitor():
-    """数据完整性监控页：展示 stock_daily_t 表数据更新情况。"""
+    """功能：数据完整性监控页：展示 stock_daily_t 表数据更新情况。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/数据完整性监控.html"""
     return send_from_directory(PAGE_DIR, '数据完整性监控.html')
 
 
 @app.route('/manual-tasks')
 def manual_tasks():
-    """手动任务页：展示策略选股结果页【运行策略】提交的选股脚本执行记录。"""
+    """功能：手动任务页：展示策略选股结果页【运行策略】提交的选股脚本执行记录。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/手动任务.html"""
     return send_from_directory(PAGE_DIR, '手动任务.html')
 
 
 @app.route('/backfill')
 def backfill_page():
-    """历史数据初始化页：可视化调用 run_update_history.py 回补历史数据。"""
+    """功能：历史数据初始化页：可视化调用 run_update_history.py 回补历史数据。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/历史数据初始化.html"""
     return send_from_directory(PAGE_DIR, '历史数据初始化.html')
 
 
 @app.route('/api/manual_tasks')
 def api_manual_tasks():
-    """手动任务数据：选股策略手动执行记录（task_run_log_t.source='strategy'）。
+    """功能：手动任务数据：选股策略手动执行记录（task_run_log_t.source='strategy'）。
+
+    方法：GET
+    参数：query/body 参数 limit
+    返回：JSON {summary, tasks, error}
 
     查询参数：
-      limit=200   最多返回记录数（按开始时间倒序）
-    响应：{summary: 今日KPI, tasks: [...]}；运行中的任务合并进程内存实时状态。
-    """
+          limit=200   最多返回记录数（按开始时间倒序）
+        响应：{summary: 今日KPI, tasks: [...]}；运行中的任务合并进程内存实时状态。"""
     try:
         limit = max(1, min(int(request.args.get('limit', 200)), 1000))
     except (TypeError, ValueError):
@@ -1021,11 +1151,14 @@ def api_manual_tasks():
 
 @app.route('/api/manual_task_cancel', methods=['POST'])
 def api_manual_task_cancel():
-    """取消手动任务（终止运行中的子进程）。
+    """功能：取消手动任务（终止运行中的子进程）。
+
+    方法：POST
+    参数：query/body 参数 run_id、script
+    返回：JSON {ok, pid, killed, message, error}
 
     请求体：{run_id? : 运行编号, script? : 脚本名}
-    至少传一个。返回：{ok, pid, message}
-    """
+        至少传一个。返回：{ok, pid, message}"""
     payload = request.get_json(silent=True) or {}
     run_id = (payload.get('run_id') or '').strip()
     script = (payload.get('script') or '').strip()
@@ -1072,13 +1205,16 @@ def api_manual_task_cancel():
 
 @app.route('/api/stock_data_monitor')
 def api_stock_data_monitor():
-    """数据完整性监控 API：实时查询数据库返回监控数据 JSON。
+    """功能：数据完整性监控 API：实时查询数据库返回监控数据 JSON。
+
+    方法：GET
+    参数：query 参数 start_date、end_date（可选，YYYYMMDD；只传 start_date 时截止最新交易日）
+    返回：JSON（监控结果，结构由 monitor_data_update_complete.collect_data 生成）
 
     可选参数：
-      start_date（YYYYMMDD）：起始交易日，截止最新交易日
-      end_date（YYYYMMDD）：结束交易日（需与 start_date 同时传）
-    不传日期时默认最近 10 个交易日。
-    """
+          start_date（YYYYMMDD）：起始交易日，截止最新交易日
+          end_date（YYYYMMDD）：结束交易日（需与 start_date 同时传）
+        不传日期时默认最近 10 个交易日。"""
     try:
         from monitor_data_update_complete import collect_data, _json_default
         start_date = (request.args.get('start_date') or '').strip()
@@ -1099,7 +1235,13 @@ def api_stock_data_monitor():
 
 @app.route('/mri')
 def mri_dashboard():
-    """A股大盘风险指数（MRI 实时仪表盘），由 report_market_risk_metrix.py 生成。"""
+    """功能：A股大盘风险指数（MRI 实时仪表盘），由 report_market_risk_metrix.py 生成。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/A股大盘风险指数MRI.html
+
+    备注：当前无导航入口，仅支持直接访问 URL；页面文件由 report_market_risk_metrix.py 生成。"""
     path = os.path.join(PAGE_DIR, 'A股大盘风险指数MRI.html')
     if not os.path.exists(path):
         return ('<!DOCTYPE html><meta charset="utf-8">'
@@ -1112,19 +1254,31 @@ def mri_dashboard():
 
 @app.route('/sss/framework')
 def sss_framework_page():
-    """股票短期强弱指标体系说明页面。"""
+    """功能：股票短期强弱指标体系说明页面。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/股票短期强弱指标体系说明.html"""
     return send_from_directory(PAGE_DIR, '股票短期强弱指标体系说明.html')
 
 
 @app.route('/mri/framework')
 def mri_framework():
-    """A股大盘风险指标体系说明页。"""
+    """功能：A股大盘风险指标体系说明页。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/A股大盘风险指标体系说明.html"""
     return send_from_directory(PAGE_DIR, 'A股大盘风险指标体系说明.html')
 
 
 @app.route('/market-overview')
 def market_overview():
-    """大盘指标概览页（15 指标仪表盘），由 report_market_overview_metrix.py 生成。"""
+    """功能：大盘指标概览页（15 指标仪表盘），由 report_market_overview_metrix.py 生成。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/大盘指标概览.html"""
     path = os.path.join(PAGE_DIR, '大盘指标概览.html')
     if not os.path.exists(path):
         return ('<!DOCTYPE html><meta charset="utf-8">'
@@ -1230,13 +1384,16 @@ def _fetch_market_overview_snapshot(conn, date):
 
 @app.route('/api/market_overview_metrics')
 def api_market_overview_metrics():
-    """返回大盘指标体系数据 JSON。
+    """功能：返回大盘指标体系数据 JSON。
+
+    方法：GET
+    参数：query/body 参数 date
+    返回：JSON {error}；JSON（结构见实现说明）
 
     最新与历史交易日统一走 market_overview_metric_daily_t 快照表：
-      - 无 date：自动取快照表最新交易日；
-      - date=YYYYMMDD：查询指定交易日；
-      - 快照表暂无数据时，最新口径回退读取 market_overview_metrics.json。
-    """
+          - 无 date：自动取快照表最新交易日；
+          - date=YYYYMMDD：查询指定交易日；
+          - 快照表暂无数据时，最新口径回退读取 market_overview_metrics.json。"""
     date = (request.args.get('date') or '').strip()
     if date and not re.fullmatch(r'\d{8}', date):
         return jsonify({'error': '日期格式应为 YYYYMMDD'}), 400
@@ -1273,11 +1430,14 @@ def api_market_overview_metrics():
 
 @app.route('/api/market_overview_charts')
 def api_market_overview_charts():
-    """返回大盘指标概览页走势图数据：basis（期现差 IF/IC/IM）+ rzrq（融资融券时序）。
+    """功能：返回大盘指标概览页走势图数据：basis（期现差 IF/IC/IM）+ rzrq（融资融券时序）。
+
+    方法：GET
+    参数：无
+    返回：JSON {basis, rzrq, error}
 
     数据来源：report_market_overview_metrix.py 写入的 market_overview_metrics.json，
-    不再依赖旧的 market_overall_data.json / report_market_overall_html.py。
-    """
+        不再依赖旧的 market_overall_data.json / report_market_overall_html.py。"""
     path = os.path.join(PAGE_DIR, 'market_overview_metrics.json')
     if not os.path.exists(path):
         return jsonify({'error': '数据尚未生成，请先运行 report_market_overview_metrix.py'}), 404
@@ -1295,7 +1455,11 @@ _INDEX_KLINE_WHITELIST = {'000001.SH', '000688.SH', '399006.SZ', '000985.CSI'}
 
 @app.route('/api/market_overview_index_kline')
 def api_market_overview_index_kline():
-    """返回指定指数近 N 个交易日（默认400，最多500）的日K线数据（index_daily_t，升序）。"""
+    """功能：返回指定指数近 N 个交易日（默认400，最多500）的日K线数据（index_daily_t，升序）。
+
+    方法：GET
+    参数：query/body 参数 code、days
+    返回：JSON {ts_code, stock_name, klines, vols, amounts, marks, basic, error}"""
     code = (request.args.get('code') or '').strip()
     days = (request.args.get('days') or '400').strip()
     if code not in _INDEX_KLINE_WHITELIST:
@@ -1346,11 +1510,14 @@ _ETF_MIN_AMOUNT_QIAN = 10.0 * 100000   # 单只ETF当日成交额下限：10亿�
 
 @app.route('/api/market_overview_etf_trend')
 def api_market_overview_etf_trend():
-    """返回指定核心宽基ETF类别近 N 个交易日（默认30）的合计成交额走势（亿元，升序）。
+    """功能：返回指定核心宽基ETF类别近 N 个交易日（默认30）的合计成交额走势（亿元，升序）。
+
+    方法：GET
+    参数：query/body 参数 index_code、days
+    返回：JSON {ok, index_code, count, points, error}
 
     口径与核心宽基ETF当日成交额列表一致：单只ETF成交额≥10亿才计入，按跟踪指数分组加总。
-    index_code 仅限 5 类核心宽基（上证50/沪深300/中证500/科创50/创业板）。
-    """
+        index_code 仅限 5 类核心宽基（上证50/沪深300/中证500/科创50/创业板）。"""
     index_code = (request.args.get('index_code') or '').strip()
     days = (request.args.get('days') or '30').strip()
     if index_code not in _ETF_TREND_CATEGORIES:
@@ -1399,12 +1566,15 @@ _OVERVIEW_BREADTH_INDICES = [('000300.SH', '沪深300'), ('000905.SH', '中证50
 
 @app.route('/api/market_overview_ashare_breadth')
 def api_market_overview_ashare_breadth():
-    """返回指定交易日四大宽基指数成分股的涨跌幅中位数与涨跌比。
+    """功能：返回指定交易日四大宽基指数成分股的涨跌幅中位数与涨跌比。
+
+    方法：GET
+    参数：query/body 参数 date
+    返回：JSON {ok, trade_date, items, error}
 
     涨跌幅中位数：成分股当日 pct_chg 的中位数；
-    涨跌比：上涨家数 / 下跌家数（无下跌时返回 null）。
-    成分股名单来自 index_member_t（update_index_member.py 按月刷新）。
-    """
+        涨跌比：上涨家数 / 下跌家数（无下跌时返回 null）。
+        成分股名单来自 index_member_t（update_index_member.py 按月刷新）。"""
     date = (request.args.get('date') or '').strip()
     if date and not re.fullmatch(r'\d{8}', date):
         return jsonify({'error': '日期格式应为 YYYYMMDD'}), 400
@@ -1471,7 +1641,11 @@ def api_market_overview_ashare_breadth():
 
 @app.route('/api/market_overview_index_breadth_history')
 def api_market_overview_index_breadth_history():
-    """返回指定核心宽基指数近 N 个交易日的涨跌幅中位数与涨跌比走势（升序）。"""
+    """功能：返回指定核心宽基指数近 N 个交易日的涨跌幅中位数与涨跌比走势（升序）。
+
+    方法：GET
+    参数：query/body 参数 index_code、days
+    返回：JSON {ok, index_code, name, count, points, error}"""
     index_code = (request.args.get('index_code') or '').strip()
     days = (request.args.get('days') or '300').strip()
     if index_code not in {c for c, _ in _OVERVIEW_BREADTH_INDICES}:
@@ -1508,7 +1682,11 @@ _CFFEX_PRODUCTS = {'IF', 'IH', 'IC', 'IM'}
 
 @app.route('/api/cffex_position_list')
 def api_cffex_position_list():
-    """返回最近一个交易日（或指定日）四大期指主力合约多空持仓列表。"""
+    """功能：返回最近一个交易日（或指定日）四大期指主力合约多空持仓列表。
+
+    方法：GET
+    参数：query/body 参数 date
+    返回：JSON {ok, trading_day, items, error}"""
     date = (request.args.get('date') or '').strip()
     conn = get_mysql_connection()
     if not conn:
@@ -1554,7 +1732,11 @@ def api_cffex_position_list():
 
 @app.route('/api/cffex_position_trend')
 def api_cffex_position_trend():
-    """返回指定品种主力合约近 N 个交易日（默认30）的多空持仓走势（升序）。"""
+    """功能：返回指定品种主力合约近 N 个交易日（默认30）的多空持仓走势（升序）。
+
+    方法：GET
+    参数：query/body 参数 product、days
+    返回：JSON {ok, product, count, points, error}"""
     product = (request.args.get('product') or '').strip().upper()
     days = (request.args.get('days') or '30').strip()
     if product not in _CFFEX_PRODUCTS:
@@ -1595,16 +1777,19 @@ _RET_DIST_CACHE = {}
 
 @app.route('/api/market_overview_ashare_return_dist')
 def api_market_overview_ashare_return_dist():
-    """A股涨跌幅分布柱图。
+    """功能：A股涨跌幅分布柱图。
+
+    方法：GET
+    参数：query/body 参数 window
+    返回：JSON {error, latest_date}；JSON（结构见实现说明）
 
     query: window — 基准窗口。
-        ytd    : 当年年初至今（以最近一个交易日为终点，基准为当年首个交易日）。
-        year   : 近 250 交易日（默认，历史兼容）。
-    口径：涨跌幅 = 最新前复权收盘价 / 基准日前复权收盘价 - 1
-         前复权价 = 不复权close × 当日qfq_adj_factor / 最新日qfq_adj_factor
-    分箱：-100% 起、步长 20%，末档 [100%, +∞)，超 -100% 并入首档。
-    自动剔除基准日尚未上市、停牌或复权因子缺失的股票。
-    """
+            ytd    : 当年年初至今（以最近一个交易日为终点，基准为当年首个交易日）。
+            year   : 近 250 交易日（默认，历史兼容）。
+        口径：涨跌幅 = 最新前复权收盘价 / 基准日前复权收盘价 - 1
+             前复权价 = 不复权close × 当日qfq_adj_factor / 最新日qfq_adj_factor
+        分箱：-100% 起、步长 20%，末档 [100%, +∞)，超 -100% 并入首档。
+        自动剔除基准日尚未上市、停牌或复权因子缺失的股票。"""
     window = request.args.get('window', 'year')
     if window not in ('year', 'ytd'):
         window = 'year'
@@ -1710,7 +1895,11 @@ def api_market_overview_ashare_return_dist():
 
 @app.route('/api/market_overview_metrics_dates')
 def api_market_overview_metrics_dates():
-    """返回指标快照表中已有数据的交易日列表（降序，最多120个），供日期选择框限定范围。"""
+    """功能：返回指标快照表中已有数据的交易日列表（降序，最多120个），供日期选择框限定范围。
+
+    方法：GET
+    参数：无
+    返回：JSON {dates}"""
     conn = get_mysql_connection()
     if not conn:
         return jsonify({'dates': []})
@@ -1728,10 +1917,13 @@ def api_market_overview_metrics_dates():
 
 @app.route('/api/market_overview_metric_history')
 def api_market_overview_metric_history():
-    """返回单个指标最近 N 个交易日的历史值（指标行点击展开走势图用）。
+    """功能：返回单个指标最近 N 个交易日的历史值（指标行点击展开走势图用）。
 
-    参数：key=指标编号（如 A1），days=交易日数（默认60，上限250）。
-    """
+    方法：GET
+    参数：query/body 参数 key、days
+    返回：JSON {key, name, unit, points, error}
+
+    参数：query/body 参数 key、days"""
     key = (request.args.get('key') or '').strip()
     if not re.fullmatch(r'[A-C]\d', key):
         return jsonify({'error': '指标编号不合法'}), 400
@@ -1786,7 +1978,11 @@ def _reap_market_overview_process(proc, started):
 
 @app.route('/api/market_overview_refresh', methods=['POST'])
 def api_market_overview_refresh():
-    """立即刷新大盘指标体系：后台运行 report_market_overview_metrix.py 重算数据。"""
+    """功能：立即刷新大盘指标体系：后台运行 report_market_overview_metrix.py 重算数据。
+
+    方法：POST
+    参数：无
+    返回：JSON {ok, state, error}"""
     with _market_overview_lock:
         if _market_overview_state.get('status') == 'running':
             return jsonify({'error': '数据正在计算中，请勿重复触发',
@@ -1808,14 +2004,22 @@ def api_market_overview_refresh():
 
 @app.route('/api/market_overview_refresh_status')
 def api_market_overview_refresh_status():
-    """查询大盘指标体系计算状态。"""
+    """功能：查询大盘指标体系计算状态。
+
+    方法：GET
+    参数：无
+    返回：JSON（结构见实现说明）"""
     with _market_overview_lock:
         return jsonify(dict(_market_overview_state))
 
 
 @app.route('/api/mri_data')
 def api_mri_data():
-    """返回 MRI 风险指数数据 JSON（由 report_market_risk_metrix.py 生成到 pages/mri_data.json）。"""
+    """功能：返回 MRI 风险指数数据 JSON（由 report_market_risk_metrix.py 生成到 pages/mri_data.json）。
+
+    方法：GET
+    参数：无
+    返回：JSON {error}；JSON（结构见实现说明）"""
     path = os.path.join(PAGE_DIR, 'mri_data.json')
     if not os.path.exists(path):
         return jsonify({'error': '数据尚未生成，请先点击「重新生成报告」'}), 404
@@ -1840,7 +2044,11 @@ def _reap_mri_process(proc, started):
 
 @app.route('/api/mri_regenerate', methods=['POST'])
 def api_mri_regenerate():
-    """后台重新生成 MRI 报告（运行 report_market_risk_metrix.py）。"""
+    """功能：后台重新生成 MRI 报告（运行 report_market_risk_metrix.py）。
+
+    方法：POST
+    参数：无
+    返回：JSON {ok, state, error}"""
     with _mri_lock:
         if _mri_state.get('status') == 'running':
             return jsonify({'error': '报告正在生成中，请勿重复触发',
@@ -1861,7 +2069,11 @@ def api_mri_regenerate():
 
 @app.route('/api/mri_status')
 def api_mri_status():
-    """查询 MRI 报告生成状态。"""
+    """功能：查询 MRI 报告生成状态。
+
+    方法：GET
+    参数：无
+    返回：JSON（结构见实现说明）"""
     with _mri_lock:
         return jsonify(dict(_mri_state))
 
@@ -1942,12 +2154,15 @@ def _reap_manual_process(script, proc, started, log_fp,
 
 @app.route('/api/cron_tasks')
 def api_cron_tasks():
-    """例行任务全量清单+当天运行状态（实时读 cron_logs，可轮询），并附带手动执行状态。
+    """功能：例行任务全量清单+当天运行状态（实时读 cron_logs，可轮询），并附带手动执行状态。
+
+    方法：GET
+    参数：无（任务清单与当天状态由后端实时组装）
+    返回：JSON（含 log_dir_exists/has_run/tasks 等字段）
 
     解析以 run_daily_stock_tasks.sh 全量任务清单为骨架：已运行的填充状态，
-    未运行的 status=pending（待运行），保证页面初始化即展示所有例行任务。
-    有运行日志时将结果写入 task_run_log_t 表持久化（仅已运行任务）。
-    """
+        未运行的 status=pending（待运行），保证页面初始化即展示所有例行任务。
+        有运行日志时将结果写入 task_run_log_t 表持久化（仅已运行任务）。"""
     data = parse_cron_run()
     if data is None:
         data = {'log_dir_exists': False, 'has_run': False, 'tasks': [],
@@ -1970,13 +2185,16 @@ import module_cron_schedule
 
 @app.route('/api/cron_schedule', methods=['GET', 'POST'])
 def api_cron_schedule():
-    """读取/修改例行任务的定时执行时间（只改小时与分钟，周一至周五保持不变）。
+    """功能：读取/修改例行任务的定时执行时间（只改小时与分钟，周一至周五保持不变）。
+
+    方法：GET / POST
+    参数：query/body 参数 hour、minute
+    返回：JSON {ok, hour, minute, reload, platform, error}；JSON（结构见实现说明）
 
     GET  返回当前生效的 hour / minute / weekdays / platform；
-    POST {"hour": 9, "minute": 30} 按当前平台写回调度配置并重载，立即生效。
-    平台由 module_cron_schedule 自动识别：
-      macOS -> launchd plist；Linux -> crontab；Windows -> schtasks。
-    """
+        POST {"hour": 9, "minute": 30} 按当前平台写回调度配置并重载，立即生效。
+        平台由 module_cron_schedule 自动识别：
+          macOS -> launchd plist；Linux -> crontab；Windows -> schtasks。"""
     if request.method == 'GET':
         try:
             info = module_cron_schedule.read_schedule()
@@ -2010,10 +2228,13 @@ def api_cron_schedule():
 
 @app.route('/api/cron_run', methods=['POST'])
 def api_cron_run():
-    """手动触发单个任务脚本：后台执行，输出重定向到 manual_logs/。
+    """功能：手动触发单个任务脚本：后台执行，输出重定向到 manual_logs/。
 
-    可选 start_date / end_date（YYYYMMDD），作为命令行参数传给脚本。
-    """
+    方法：POST
+    参数：query/body 参数 script、start_date、end_date
+    返回：JSON {ok, state, error}
+
+    可选 start_date / end_date（YYYYMMDD），作为命令行参数传给脚本。"""
     payload = request.get_json(silent=True) or {}
     script = (payload.get('script') or '').strip()
     if not re.fullmatch(r'[A-Za-z0-9_]+\.py', script):
@@ -2077,11 +2298,14 @@ def api_cron_run():
 
 @app.route('/api/cron_run_batch', methods=['POST'])
 def api_cron_run_batch():
-    """批量手动触发多个任务脚本：逐个在后台执行，返回每个脚本的启动结果。
+    """功能：批量手动触发多个任务脚本：逐个在后台执行，返回每个脚本的启动结果。
+
+    方法：POST
+    参数：query/body 参数 scripts、start_date、end_date
+    返回：JSON {results, error}
 
     请求体：{scripts: ['a.py', 'b.py'], start_date?: 'YYYYMMDD', end_date?: 'YYYYMMDD'}
-    响应：{results: [{script, ok, state?, error?}]}
-    """
+        响应：{results: [{script, ok, state?, error?}]}"""
     payload = request.get_json(silent=True) or {}
     scripts = payload.get('scripts') or []
     if not isinstance(scripts, list) or not scripts:
@@ -2176,11 +2400,14 @@ def _reap_run_all_process(proc, started, log_fp):
 
 @app.route('/api/cron_run_all', methods=['POST'])
 def api_cron_run_all():
-    """后台整体单次执行 run_daily_stock_tasks.sh（19 步全流程）。
+    """功能：后台整体单次执行 run_daily_stock_tasks.sh（19 步全流程）。
+
+    方法：POST
+    参数：无
+    返回：JSON {ok, state, error}
 
     脚本自身将各步骤日志写入 cron_logs/，并清空重建该目录；
-    包装层 stdout（编排日志 tee 输出）额外落盘到 manual_logs/ 便于在线查看。
-    """
+        包装层 stdout（编排日志 tee 输出）额外落盘到 manual_logs/ 便于在线查看。"""
     with _run_all_lock:
         if _run_all_state.get('status') == 'running':
             return jsonify({'error': '全量任务正在执行中，请勿重复触发',
@@ -2217,7 +2444,11 @@ def api_cron_run_all():
 
 @app.route('/api/cron_run_all_status')
 def api_cron_run_all_status():
-    """查询全量编排脚本的执行状态。"""
+    """功能：查询全量编排脚本的执行状态。
+
+    方法：GET
+    参数：无
+    返回：JSON（结构见实现说明）"""
     with _run_all_lock:
         return jsonify(dict(_run_all_state))
 
@@ -2379,7 +2610,11 @@ def _reap_backfill_process(started, log_fp):
 
 @app.route('/api/backfill/plan', methods=['POST'])
 def api_backfill_plan():
-    """试运行预览：以 --dry-run 执行回补脚本，返回执行计划文本。"""
+    """功能：试运行预览：以 --dry-run 执行回补脚本，返回执行计划文本。
+
+    方法：POST
+    参数：body 参数（run_update_history.py 的命令行参数，见 _backfill_parse_params）
+    返回：JSON {ok, cmd, output, rc} / {error}"""
     params, err = _backfill_parse_params(request.get_json(silent=True))
     if err:
         return jsonify({'error': err}), 400
@@ -2400,7 +2635,11 @@ def api_backfill_plan():
 
 @app.route('/api/backfill/run', methods=['POST'])
 def api_backfill_run():
-    """后台启动历史数据回补（单实例：同时只允许一个回补任务）。"""
+    """功能：后台启动历史数据回补（单实例：同时只允许一个回补任务）。
+
+    方法：POST
+    参数：body 参数（同 /api/backfill/plan，见 _backfill_parse_params）
+    返回：JSON {ok, state} / {error} / {error, state}"""
     params, err = _backfill_parse_params(request.get_json(silent=True))
     if err:
         return jsonify({'error': err}), 400
@@ -2442,13 +2681,21 @@ def api_backfill_run():
 
 @app.route('/api/backfill/status')
 def api_backfill_status():
-    """查询当前回补任务状态。"""
+    """功能：查询当前回补任务状态。
+
+    方法：GET
+    参数：无
+    返回：JSON（结构见实现说明）"""
     return jsonify(_backfill_public_state())
 
 
 @app.route('/api/backfill/cancel', methods=['POST'])
 def api_backfill_cancel():
-    """取消正在运行的回补任务。"""
+    """功能：取消正在运行的回补任务。
+
+    方法：POST
+    参数：无
+    返回：JSON {ok, message, error}"""
     with _backfill_lock:
         proc = _backfill_state.get('proc')
         if _backfill_state.get('status') != 'running' or proc is None:
@@ -2469,7 +2716,11 @@ def api_backfill_cancel():
 
 @app.route('/api/backfill/logs')
 def api_backfill_logs():
-    """列出最近的回补日志文件（manual_logs/manual_backfill_*.log）。"""
+    """功能：列出最近的回补日志文件（manual_logs/manual_backfill_*.log）。
+
+    方法：GET
+    参数：无
+    返回：JSON {logs}"""
     items = []
     try:
         for name in os.listdir(MANUAL_LOG_DIR):
@@ -2498,12 +2749,15 @@ def api_backfill_logs():
 
 @app.route('/api/strategies_run', methods=['POST'])
 def api_strategies_run():
-    """批量手动执行选股策略脚本：逐个在后台执行，返回每个脚本的启动结果。
+    """功能：批量手动执行选股策略脚本：逐个在后台执行，返回每个脚本的启动结果。
+
+    方法：POST
+    参数：query/body 参数 scripts、target_date、scripts_args
+    返回：JSON {results, error}
 
     请求体：{scripts: ['select_limitup_1d.py', ...], target_date?: 'YYYYMMDD'}
-    脚本白名单：select_*.py（条件选股）和 find_*similar*.py（以股选股）。
-    响应：{results: [{script, ok, state?, error?}]}
-    """
+        脚本白名单：select_*.py（条件选股）和 find_*similar*.py（以股选股）。
+        响应：{results: [{script, ok, state?, error?}]}"""
     payload = request.get_json(silent=True) or {}
     scripts = payload.get('scripts') or []
     if not isinstance(scripts, list) or not scripts:
@@ -2614,10 +2868,13 @@ def api_strategies_run():
 
 @app.route('/api/strategies_status')
 def api_strategies_status():
-    """查询选股策略脚本执行状态（scripts 参数为逗号分隔的脚本名列表）。
+    """功能：查询选股策略脚本执行状态（scripts 参数为逗号分隔的脚本名列表）。
 
-    响应：{statuses: {select_xxx.py: {status, start, end, rc, duration, log, pid}}}
-    """
+    方法：GET
+    参数：query/body 参数 scripts
+    返回：JSON {statuses}
+
+    响应：{statuses: {select_xxx.py: {status, start, end, rc, duration, log, pid}}}"""
     scripts = request.args.get('scripts', '').strip()
     if not scripts:
         return jsonify({'statuses': {}})
@@ -2630,11 +2887,14 @@ def api_strategies_status():
 
 @app.route('/api/cron_log')
 def api_cron_log():
-    """读取单个任务明细日志（默认末尾 200 行）。
+    """功能：读取单个任务明细日志（默认末尾 200 行）。
+
+    方法：GET
+    参数：query/body 参数 file、src、tail
+    返回：JSON {file, content, truncated, error}
 
     src=cron（默认）读 cron_logs/ 定时编排内的任务日志；
-    src=manual 读 manual_logs/ 手动触发产生的日志。
-    """
+        src=manual 读 manual_logs/ 手动触发产生的日志。"""
     name = request.args.get('file', '')
     src = request.args.get('src', 'cron')
     if not re.match(r'^[\w.\-]+\.log$', name):
@@ -2751,7 +3011,11 @@ def _load_strategies_meta():
 
 @app.route('/api/latest_trade_date')
 def api_latest_trade_date():
-    """返回全市场最近一个交易日（YYYYMMDD）。"""
+    """功能：返回全市场最近一个交易日（YYYYMMDD）。
+
+    方法：GET
+    参数：无
+    返回：JSON {latest_date}"""
     from module_query_stock_detail import get_global_latest_trade_date
     d = get_global_latest_trade_date()
     return jsonify({'latest_date': d})
@@ -2759,7 +3023,11 @@ def api_latest_trade_date():
 
 @app.route('/api/recent_trade_dates')
 def api_recent_trade_dates():
-    """返回最近 N 个交易日（降序，YYYYMMDD），默认 40，上限 250。"""
+    """功能：返回最近 N 个交易日（降序，YYYYMMDD），默认 40，上限 250。
+
+    方法：GET
+    参数：query/body 参数 days
+    返回：JSON {dates}"""
     try:
         days = min(max(int(request.args.get('days', 40)), 1), 250)
     except (TypeError, ValueError):
@@ -2773,11 +3041,14 @@ def api_recent_trade_dates():
 
 @app.route('/api/strategies')
 def api_strategies():
-    """返回所有策略名（strategy 逗号串拆分去重）。
+    """功能：返回所有策略名（strategy 逗号串拆分去重）。
+
+    方法：GET
+    参数：query/body 参数 category
+    返回：JSON {strategies, error}
 
     category（可选）：'condition'=条件选股（select_*.py），'find_similar'=以股选股（find_*.py），
-    指定时只返回该类别脚本对应的策略名，供两类页面的策略下拉框严格隔离。
-    """
+        指定时只返回该类别脚本对应的策略名，供两类页面的策略下拉框严格隔离。"""
     rows = query_db("SELECT strategy FROM strategy_selected_stock_daily_t")
     if rows is None:
         return jsonify({'error': '数据库连接失败'}), 500
@@ -2794,12 +3065,17 @@ def api_strategies():
 
 @app.route('/api/strategy_analysis')
 def api_strategy_analysis():
-    """各策略 10 日算术平均涨幅（用于策略结果分析柱状图）。
+    """功能：各策略 10 日算术平均涨幅（用于策略结果分析柱状图）。
+
+    方法：GET
+    参数：无
+    返回：JSON {strategies, error}
 
     数据来源：strategy_result_analysis_t 表（由 calc_strategy_selected_stock_daily.py 计算写入）。
-    返回：{strategies: [{strategy, avg_gain_10d, stock_count, latest_trade_date}, ...]}，
-          按 avg_gain_10d 降序。
-    """
+        返回：JSON {strategies, error}
+              按 avg_gain_10d 降序。
+
+    备注：已废弃，前端已改用 /api/strategy_analysis_window（窗口均值）与 /api/strategy_analysis_samples（样本明细）；保留本接口仅作兼容。"""
     rows = query_db(
         "SELECT strategy, avg_gain_10d, stock_count, latest_trade_date "
         "FROM strategy_result_analysis_t ORDER BY avg_gain_10d DESC")
@@ -2815,17 +3091,20 @@ def api_strategy_analysis():
 
 @app.route('/api/strategy_analysis_window')
 def api_strategy_analysis_window():
-    """最近 N 个交易日窗口内各策略选股的 N 日算术平均涨跌幅（动态实时计算）。
+    """功能：最近 N 个交易日窗口内各策略选股的 N 日算术平均涨跌幅（动态实时计算）。
+
+    方法：GET
+    参数：query/body 参数 days
+    返回：JSON {window_dates, price_end_date, strategies, error}
 
     计算周期与统计窗口一致（days=N）：
-      ret = (T+N 日收盘 / T 日收盘 - 1) × 100，不足 N 个未来日时按实际已有最后一日收盘计算
-            （至少 1 个未来日才计入）。
-      另返回平均最大涨幅/最大跌幅（区间最高/最低收盘口径），用于样本明细参考。
-    直接从 stock_daily_t 实时取价，不依赖 max_gain_10d/max_down_10d 回填。
-    返回：{window_dates, price_end_date, strategies:
-           [{strategy, avg_ret, avg_gain, avg_down, pick_count, sample_count,
-             full_count, partial_count}]}
-    """
+          ret = (T+N 日收盘 / T 日收盘 - 1) × 100，不足 N 个未来日时按实际已有最后一日收盘计算
+                （至少 1 个未来日才计入）。
+          另返回平均最大涨幅/最大跌幅（区间最高/最低收盘口径），用于样本明细参考。
+        直接从 stock_daily_t 实时取价，不依赖 max_gain_10d/max_down_10d 回填。
+        返回：JSON {window_dates, price_end_date, strategies, error}
+               [{strategy, avg_ret, avg_gain, avg_down, pick_count, sample_count,
+                 full_count, partial_count}]}"""
     days = request.args.get('days', default=10, type=int)
     days = max(1, min(days, 60))
 
@@ -2915,11 +3194,14 @@ def api_strategy_analysis_window():
 
 @app.route('/api/strategy_analysis_samples')
 def api_strategy_analysis_samples():
-    """策略结果分析页下钻：返回某策略在日期窗口内的选股样本，并按 days 参数实时计算最大涨/跌幅。
+    """功能：策略结果分析页下钻：返回某策略在日期窗口内的选股样本，并按 days 参数实时计算最大涨/跌幅。
+
+    方法：GET
+    参数：query/body 参数 strategy、start、end、days
+    返回：JSON {rows, total, error}
 
     口径与 /api/strategy_analysis_window 完全一致，直接从 stock_daily_t 取价动态计算，
-    不依赖 strategy_selected_stock_daily_t 表的 max_gain_10d/max_down_10d 回填字段。
-    """
+        不依赖 strategy_selected_stock_daily_t 表的 max_gain_10d/max_down_10d 回填字段。"""
     strategy = request.args.get('strategy', '').strip()
     start = request.args.get('start', '').strip()
     end = request.args.get('end', '').strip()
@@ -3008,7 +3290,11 @@ def _holding_market_value(cur, account):
 
 @app.route('/api/account_balance')
 def api_account_balance():
-    """当前登录账号的可用余额/浮动余额（浮动余额 = 可用余额 + 持仓市值）。"""
+    """功能：当前登录账号的可用余额/浮动余额（浮动余额 = 可用余额 + 持仓市值）。
+
+    方法：GET
+    参数：无
+    返回：JSON {account, available_yu_e, float_yu_e, holding_value, error}"""
     account = session.get('account')
     if not account:
         return jsonify({'error': '未登录'}), 401
@@ -3040,14 +3326,17 @@ def api_account_balance():
 
 @app.route('/api/stock_trade', methods=['GET', 'POST'])
 def api_stock_trade():
-    """K线买卖记录：查询某只股票某交易日的买卖记录 / 新增一条买卖记录。
+    """功能：K线买卖记录：查询某只股票某交易日的买卖记录 / 新增一条买卖记录。
+
+    方法：GET / POST
+    参数：query/body 参数 code、trade_date、stock_name、name、trade_type、price、volume
+    返回：JSON {rows, ok, available_yu_e, float_yu_e, holding_value, error}
 
     GET  ?code=&trade_date=
-    POST {code, name, trade_date, price, volume, trade_type}
-         price 必须在当日最低价~最高价范围内，volume 必须为100的正整数倍。
-         买入扣减可用余额（不足则拒绝），卖出增加可用余额；随后
-         浮动余额 = 可用余额 + 持仓市值（剩余股数 × 最新收盘价）。
-    """
+        POST {code, name, trade_date, price, volume, trade_type}
+             price 必须在当日最低价~最高价范围内，volume 必须为100的正整数倍。
+             买入扣减可用余额（不足则拒绝），卖出增加可用余额；随后
+             浮动余额 = 可用余额 + 持仓市值（剩余股数 × 最新收盘价）。"""
     if request.method == 'GET':
         code = request.args.get('code', '').strip()
         trade_date = request.args.get('trade_date', '').strip().replace('-', '')
@@ -3174,13 +3463,16 @@ def api_stock_trade():
 
 @app.route('/api/simulated_trades')
 def api_simulated_trades():
-    """模拟交易：按股票汇总买卖记录并计算至最新收盘的收益率。
+    """功能：模拟交易：按股票汇总买卖记录并计算至最新收盘的收益率。
+
+    方法：GET
+    参数：无
+    返回：JSON {rows, total, error}
 
     收益口径：
-      买入总金额 = Σ(买入数量 × 买入价)
-      卖出总金额 = Σ(卖出数量 × 卖出价) + 剩余未卖股数 × 最新收盘价
-      收益率 = (卖出总金额 - 买入总金额) / 买入总金额 × 100
-    """
+          买入总金额 = Σ(买入数量 × 买入价)
+          卖出总金额 = Σ(卖出数量 × 卖出价) + 剩余未卖股数 × 最新收盘价
+          收益率 = (卖出总金额 - 买入总金额) / 买入总金额 × 100"""
     account = session.get('account')
     if not account:
         return jsonify({'error': '未登录'}), 401
@@ -3276,11 +3568,14 @@ def api_simulated_trades():
 
 @app.route('/api/account_profit_curve')
 def api_account_profit_curve():
-    """账户收益率曲线：逐交易日计算 (账户总资产 - 初始本金) / 初始本金 × 100%。
+    """功能：账户收益率曲线：逐交易日计算 (账户总资产 - 初始本金) / 初始本金 × 100%。
+
+    方法：GET
+    参数：query/body 参数 end、start
+    返回：JSON {dates, values, start, end, error}
 
     账户总资产 = 初始本金 + Σ(卖出金额 - 买入金额) + Σ(持仓股数 × 当日收盘价)
-    查询参数：start / end（YYYY-MM-DD，缺省为最近一年）
-    """
+        查询参数：start / end（YYYY-MM-DD，缺省为最近一年）"""
     INITIAL = 1000000.0   # 初始本金
     account = session.get('account')
     if not account:
@@ -3394,13 +3689,21 @@ def api_account_profit_curve():
 
 @app.route('/api/strategies_meta')
 def api_strategies_meta():
-    """扫描所有 select_*.py，返回策略中文名、入库策略名及选股条件说明。"""
+    """功能：扫描所有 select_*.py，返回策略中文名、入库策略名及选股条件说明。
+
+    方法：GET
+    参数：无
+    返回：JSON {strategies}"""
     return jsonify({'strategies': _load_strategies_meta()})
 
 
 @app.route('/api/backtest_strategies')
 def api_backtest_strategies():
-    """返回已注册的可回测策略列表（来自 backtest_scanner.STRATEGY_REGISTRY）。"""
+    """功能：返回已注册的可回测策略列表（来自 backtest_scanner.STRATEGY_REGISTRY）。
+
+    方法：GET
+    参数：无
+    返回：JSON {strategies}"""
     from backtest_scanner import available_strategies, STRATEGY_REGISTRY
     names = available_strategies()
     strategies = []
@@ -3416,11 +3719,14 @@ def api_backtest_strategies():
 
 @app.route('/api/results')
 def api_results():
-    """按策略名称 + 日期范围 + 分类查询选股结果。
+    """功能：按策略名称 + 日期范围 + 分类查询选股结果。
+
+    方法：GET
+    参数：query/body 参数 strategy、start、end、category
+    返回：JSON {rows, total, error}
 
     category（可选）：'condition'=条件选股，'find_similar'=以股选股。
-    指定 category 时自动过滤到该分类下的策略名集合。
-    """
+        指定 category 时自动过滤到该分类下的策略名集合。"""
     strategy = request.args.get('strategy', '').strip()
     start = request.args.get('start', '').strip()
     end = request.args.get('end', '').strip()
@@ -3490,10 +3796,13 @@ def api_results():
 
 @app.route('/api/results_latest_date')
 def api_results_latest_date():
-    """返回指定分类/策略下有数据的最近一个交易日（YYYYMMDD）。
+    """功能：返回指定分类/策略下有数据的最近一个交易日（YYYYMMDD）。
 
-    category（可选）：'condition' | 'find_similar'
-    """
+    方法：GET
+    参数：query/body 参数 category、strategy
+    返回：JSON {latest_date, error}
+
+    category（可选）：'condition' | 'find_similar'"""
     category = request.args.get('category', '').strip()
     strategy = request.args.get('strategy', '').strip()
 
@@ -3644,12 +3953,14 @@ def _backtest_task_public(t, include_result=False):
 
 @app.route('/api/backtest_analysis', methods=['POST'])
 def api_backtest_analysis():
-    """策略回测分析（异步）：按指定策略 + 日期范围扫描 stock_daily_t 找出符合条件的股票，
-    后台计算回测指标并持久化到 strategy_backtest_result_t。
+    """功能：策略回测分析（异步）：按指定策略 + 日期范围扫描 stock_daily_t 找出符合条件的股票， 后台计算回测指标并持久化到 strategy_backtest_result_t。
+
+    方法：POST
+    参数：query/body 参数 strategy、start_date、end_date、task_name
+    返回：JSON {ok, task_id, error, message}
 
     立即返回 202 + task_id，前端通过 GET /api/backtest_task_status?task_id= 轮询。
-    相同策略+日期范围的任务正在执行时直接复用，不重复启动。
-    """
+        相同策略+日期范围的任务正在执行时直接复用，不重复启动。"""
     data = request.get_json(silent=True) or {}
     strategy = (data.get('strategy') or '').strip() or None
     start_date = (data.get('start_date') or '').strip() or None
@@ -3725,12 +4036,15 @@ def api_backtest_analysis():
 
 @app.route('/api/backtest_task_status')
 def api_backtest_task_status():
-    """查询单个回测异步任务状态（含完成后的完整回测结果）。
+    """功能：查询单个回测异步任务状态（含完成后的完整回测结果）。
+
+    方法：GET
+    参数：query/body 参数 task_id
+    返回：JSON {error}；JSON（结构见实现说明）
 
     优先读进程内任务（刚完成的内存任务携带完整结果）；
-    进程内没有（如服务重启后）则读 backtest_task_t 注册表，
-    已完成任务从 strategy_backtest_result_t 还原完整结果。
-    """
+        进程内没有（如服务重启后）则读 backtest_task_t 注册表，
+        已完成任务从 strategy_backtest_result_t 还原完整结果。"""
     task_id = (request.args.get('task_id') or '').strip()
     if not task_id:
         return jsonify({'error': '缺少 task_id'}), 400
@@ -3767,11 +4081,14 @@ def api_backtest_task_status():
 
 @app.route('/api/backtest_task_stop', methods=['POST'])
 def api_backtest_task_stop():
-    """停止运行中的回测任务（仅任务所属账号可停止）。
+    """功能：停止运行中的回测任务（仅任务所属账号可停止）。
+
+    方法：POST
+    参数：query/body 参数 task_id
+    返回：JSON {ok, status, error, message}
 
     守护线程在扫描交易日间隙收到停止信号后退出，任务标记为 stopped；
-    若服务已重启（线程不存在），直接将数据库中运行中任务标记为 stopped。
-    """
+        若服务已重启（线程不存在），直接将数据库中运行中任务标记为 stopped。"""
     data = request.get_json(silent=True) or {}
     task_id = (data.get('task_id') or '').strip()
     if not task_id:
@@ -3806,12 +4123,15 @@ def api_backtest_task_stop():
 
 @app.route('/api/backtest_tasks_recent')
 def api_backtest_tasks_recent():
-    """返回回测任务列表（读 backtest_task_t 注册表，重启不丢失）。
+    """功能：返回回测任务列表（读 backtest_task_t 注册表，重启不丢失）。
+
+    方法：GET
+    参数：query/body 参数 account、strategy、start_date、end_date
+    返回：JSON（结构见实现说明）
 
     查询参数：
-      account     ：账号筛选，缺省为当前登录账号
-      strategy/start_date/end_date：策略与日期范围筛选
-    """
+          account     ：账号筛选，缺省为当前登录账号
+          strategy/start_date/end_date：策略与日期范围筛选"""
     from backtest_backend import list_backtest_tasks
     account = (request.args.get('account') or '').strip() \
         or session.get('account') or ''
@@ -3828,7 +4148,11 @@ def api_backtest_tasks_recent():
 
 @app.route('/api/backtest_accounts')
 def api_backtest_accounts():
-    """返回提交过回测任务的账号去重列表，供任务列表账号筛选下拉。"""
+    """功能：返回提交过回测任务的账号去重列表，供任务列表账号筛选下拉。
+
+    方法：GET
+    参数：无
+    返回：JSON（结构见实现说明）"""
     from backtest_backend import list_backtest_accounts
     result = list_backtest_accounts()
     if 'error' in result:
@@ -3844,13 +4168,16 @@ def _fmt_date(d):
 
 @app.route('/api/wave_pattern')
 def api_wave_pattern():
-    """浪形点位：按策略返回该股票在指定交易日前的浪形折线点。
+    """功能：浪形点位：按策略返回该股票在指定交易日前的浪形折线点。
 
-    参数：code 股票代码；strategy 策略名（可空，空则取该股票最近一次入库策略）；
-          end 浪形识别截止交易日（YYYYMMDD，可空则取最新交易日）。
-    返回：{code, strategy, phase, desc, points: [{date, price, label}]}
-    仅「2浪日线选股」「波浪理论2浪末/3浪初」两种策略有点位，其余返回空数组。
-    """
+    方法：GET
+    参数：query/body 参数 code、strategy、end
+    返回：JSON {points, error}；JSON（结构见实现说明）
+
+    参数：query/body 参数 code、strategy、end
+              end 浪形识别截止交易日（YYYYMMDD，可空则取最新交易日）。
+        返回：JSON {points, error}；JSON（结构见实现说明）
+        仅「2浪日线选股」「波浪理论2浪末/3浪初」两种策略有点位，其余返回空数组。"""
     code = request.args.get('code', '').strip()
     if not code:
         return jsonify({'points': [], 'error': '缺少 code 参数'}), 400
@@ -3865,7 +4192,11 @@ def api_wave_pattern():
 
 @app.route('/api/kline')
 def api_kline():
-    """返回个股最近 KLINE_DAYS 个交易日前复权日K及策略选中标记。"""
+    """功能：返回个股最近 KLINE_DAYS 个交易日前复权日K及策略选中标记。
+
+    方法：GET
+    参数：query/body 参数 code
+    返回：JSON {ts_code, stock_name, klines, vols, amounts, basic, industry, industries, holder_tags, marks, error}"""
     code = request.args.get('code', '').strip()
     if not code:
         return jsonify({'error': '缺少 code 参数'}), 400
@@ -3933,18 +4264,18 @@ def api_kline():
         basic = {}
     if basic is not None:
         basic['holder_num'] = holder_num
-    # 近一年涨跌幅（K线指标栏）：最近收盘价 相对 一年前最近一个交易日收盘价
-    # trade_date 为 varchar(8) 的 YYYYMMDD，需在 Python 侧算好截止日期再按字符串比较
+    # 近一年涨跌幅（K线指标栏）：最近收盘价 相对 220 个交易日前的收盘价
+    # 按交易日口径取第 221 条记录（不足 221 条时取最早一条），不按自然日推算
+    LAST_TRADING_DAYS = 220
     year_pct = None
     last_date = rows[-1]['trade_date']
-    cutoff = (datetime.strptime(last_date, '%Y%m%d') - timedelta(days=365)).strftime('%Y%m%d')
-    base_rows = query_db(
-        "SELECT close FROM stock_daily_t "
-        "WHERE ts_code = %s AND trade_date <= %s "
-        "ORDER BY trade_date DESC LIMIT 1", (code, cutoff))
+    hist_rows = query_db(
+        "SELECT trade_date, close FROM stock_daily_t "
+        "WHERE ts_code = %s AND close IS NOT NULL AND trade_date <= %s "
+        "ORDER BY trade_date DESC LIMIT %s", (code, last_date, LAST_TRADING_DAYS + 1))
     last_close = rows[-1]['close']
-    if base_rows and base_rows[0]['close'] and last_close:
-        base_close = float(base_rows[0]['close'])
+    if len(hist_rows) > 1 and hist_rows[-1]['close'] and last_close:
+        base_close = float(hist_rows[-1]['close'])
         if base_close > 0:
             year_pct = round((float(last_close) - base_close) / base_close * 100, 2)
     if basic is None and year_pct is not None:
@@ -4135,7 +4466,7 @@ def _to_trend_lines(value):
 
 
 # 均线斜率线支持的均线类型
-_SLOPE_LINE_TYPES = ('ma5', 'ma10', 'ma20', 'ma30', 'ma60')
+_SLOPE_LINE_TYPES = ('dayk', 'ma5', 'ma10', 'ma20', 'ma30', 'ma60')
 
 
 def _parse_slope_lines(value):
@@ -4187,7 +4518,7 @@ def _to_slope_lines(value):
             raise ValueError('slope_lines 元素须为 {line_type,start_date,end_date,slope}')
         lt = str(item.get('line_type') or '').strip().lower()
         if lt not in _SLOPE_LINE_TYPES:
-            raise ValueError('line_type 须为 ma5/ma10/ma20/ma30/ma60')
+            raise ValueError('line_type 须为 dayk/ma5/ma10/ma20/ma30/ma60')
         sd = str(item.get('start_date') or '').strip()
         ed = str(item.get('end_date') or '').strip()
         try:
@@ -4263,7 +4594,11 @@ _INDEX_MA5_MAP = {
 
 @app.route('/api/index_ma5')
 def api_index_ma5():
-    """返回指定指数最近约 600 个交易日的 MA5，供个股K线叠加展示。"""
+    """功能：返回指定指数最近约 600 个交易日的 MA5，供个股K线叠加展示。
+
+    方法：GET
+    参数：query/body 参数 key
+    返回：JSON {ok, key, name, dates, ma5, error}"""
     key = (request.args.get('key') or '').strip()
     if key not in _INDEX_MA5_MAP:
         return jsonify({'ok': False, 'error': 'key 须为 szzs / kc50 / zzqz / cyb'}), 400
@@ -4300,7 +4635,11 @@ def api_index_ma5():
 
 @app.route('/api/stock_sr_levels')
 def api_get_stock_sr_levels():
-    """读取某只股票保存在 stock_line_t 中的压力位/支撑位/趋势线。"""
+    """功能：读取某只股票保存在 stock_line_t 中的压力位/支撑位/趋势线。
+
+    方法：GET
+    参数：query/body 参数 code
+    返回：JSON {ok, resistance, support, trend_lines, forecast_lines, slope_lines, error}"""
     code = _normalize_sr_code(request.args.get('code'))
     if not code:
         return jsonify({'ok': False, 'error': 'code 必填且须为 6 位数字'}), 400
@@ -4335,7 +4674,11 @@ def api_get_stock_sr_levels():
 
 @app.route('/api/stock_sr_levels', methods=['POST'])
 def api_save_stock_sr_levels():
-    """保存用户调整后的压力位、支撑位、趋势线与均线斜率线到 stock_line_t（按股票代码唯一）。"""
+    """功能：保存用户调整后的压力位、支撑位、趋势线与均线斜率线到 stock_line_t（按股票代码唯一）。
+
+    方法：POST
+    参数：query/body 参数 code
+    返回：JSON {ok, error}"""
     data = request.get_json(silent=True) or {}
     code = _normalize_sr_code(data.get('code'))
     if not code:
@@ -4360,7 +4703,11 @@ def api_save_stock_sr_levels():
 
 @app.route('/api/etf_line_levels')
 def api_get_etf_line_levels():
-    """读取某只 ETF 保存在 etf_line_t 中的压力位/支撑位/趋势线/均线斜率线。"""
+    """功能：读取某只 ETF 保存在 etf_line_t 中的压力位/支撑位/趋势线/均线斜率线。
+
+    方法：GET
+    参数：query/body 参数 code
+    返回：JSON {ok, resistance, support, trend_lines, forecast_lines, slope_lines, error}"""
     code = _normalize_sr_code(request.args.get('code'))
     if not code:
         return jsonify({'ok': False, 'error': 'code 必填且须为 6 位数字'}), 400
@@ -4394,7 +4741,11 @@ def api_get_etf_line_levels():
 
 @app.route('/api/etf_line_levels', methods=['POST'])
 def api_save_etf_line_levels():
-    """保存用户调整后的 ETF 压力位、支撑位、趋势线与均线斜率线到 etf_line_t。"""
+    """功能：保存用户调整后的 ETF 压力位、支撑位、趋势线与均线斜率线到 etf_line_t。
+
+    方法：POST
+    参数：query/body 参数 code
+    返回：JSON {ok, error}"""
     data = request.get_json(silent=True) or {}
     code = _normalize_sr_code(data.get('code'))
     if not code:
@@ -4419,7 +4770,11 @@ def api_save_etf_line_levels():
 
 @app.route('/api/selected_stocks')
 def api_selected_stocks():
-    """去重返回所有被策略选中过的股票（详情页无导航上下文时的兜底列表）。"""
+    """功能：去重返回所有被策略选中过的股票（详情页无导航上下文时的兜底列表）。
+
+    方法：GET
+    参数：无
+    返回：JSON {stocks, error}"""
     rows = query_db("""
         SELECT ts_code, MAX(stock_name) AS stock_name
         FROM strategy_selected_stock_daily_t
@@ -4434,13 +4789,15 @@ def api_selected_stocks():
 
 @app.route('/api/sss_batch', methods=['POST'])
 def api_sss_batch():
-    """批量计算股票短期强弱评分（SSS 5 维指标）。
+    """功能：批量计算股票短期强弱评分（SSS 5 维指标）。
+
+    方法：POST
+    参数：query/body 参数 codes
+    返回：JSON {scores}
 
     请求体：{"codes": ["000001.SZ", ...]}
-    响应：{"scores": {"000001.SZ": {"composite": 56.8, "rps": 83.1, ...}, ...}}
-
-    仅做请求转发，业务逻辑由 module_stock_short_strength 封装。
-    """
+        响应：{"scores": {"000001.SZ": {"composite": 56.8, "rps": 83.1, ...}, ...}}
+    仅做请求转发，业务逻辑由 module_stock_short_strength 封装。"""
     data = request.get_json(silent=True) or {}
     codes = data.get('codes') or []
     if not codes or not isinstance(codes, list):
@@ -4489,25 +4846,41 @@ STRATEGY_DESC_DIR = os.path.join(BASE_DIR, 'pages', 'strategy_description')
 
 @app.route('/strategy/new')
 def page_strategy_new():
-    """新建策略页面：输入策略名称+描述并提交。"""
+    """功能：新建策略页面：输入策略名称+描述并提交。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/新建策略.html"""
     return send_from_directory(PAGE_DIR, '新建策略.html')
 
 
 @app.route('/strategy/my')
 def page_strategy_my():
-    """我的策略页面：展示当前账号提交的策略列表，支持查看与编辑回填。"""
+    """功能：我的策略页面：展示当前账号提交的策略列表，支持查看与编辑回填。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/我的策略.html"""
     return send_from_directory(PAGE_DIR, '我的策略.html')
 
 
 @app.route('/strategy/summary')
 def page_strategy_summary():
-    """高胜率短线选股策略总结（方法论总结页，非数据实盘回测报告）。"""
+    """功能：高胜率短线选股策略总结（方法论总结页，非数据实盘回测报告）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/高胜率短线选股策略总结.html"""
     return send_from_directory(PAGE_DIR, '高胜率短线选股策略总结.html')
 
 
 @app.route('/industry-heat')
 def page_industry_heat():
-    """股票行业短线热度分析页面。"""
+    """功能：股票行业短线热度分析页面。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/行业热度.html"""
     return send_from_directory(PAGE_DIR, '行业热度.html')
 
 
@@ -4529,14 +4902,17 @@ def _load_industry_whitelist():
 
 @app.route('/api/industry_heat')
 def api_industry_heat():
-    """行业短线热度分析数据 API。
+    """功能：行业短线热度分析数据 API。
+
+    方法：GET
+    参数：query/body 参数 trade_date、board_name、sort、order
+    返回：JSON {trade_date, dates, rows, total, error}
 
     Query params:
-      - trade_date: 交易日（YYYYMMDD），默认取最新有数据日
-      - board_name: 板块名称筛选（模糊匹配）
-      - sort: 排序字段（默认 heat_score 倒序）
-      - order: asc/desc（默认 desc）
-    """
+          - trade_date: 交易日（YYYYMMDD），默认取最新有数据日
+          - board_name: 板块名称筛选（模糊匹配）
+          - sort: 排序字段（默认 heat_score 倒序）
+          - order: asc/desc（默认 desc）"""
     from module_mysql_connection import get_mysql_connection, close_connection
 
     trade_date = request.args.get('trade_date', '').strip()
@@ -4606,13 +4982,16 @@ def api_industry_heat():
 
 @app.route('/api/industry_heat_high_mark')
 def api_industry_heat_high_mark():
-    """行业热度页「高标」卡片：近 10 个交易日涨幅 > 40% 或跌幅 > 30% 的股票。
+    """功能：行业热度页「高标」卡片：近 10 个交易日涨幅 > 40% 或跌幅 > 30% 的股票。
+
+    方法：GET
+    参数：无
+    返回：JSON {trade_date, base_date, rows, total, error}
 
     口径：近 10 个交易日涨跌幅 = 最新前复权收盘价 / 10 个交易日前前复权收盘价 - 1，
-          前复权价 = close × qfq_adj_factor。
-    排除：ST 股（名称含 ST）与最新交易日总市值 < 50 亿（total_mv < 500,000 万元）。
-    返回按近 10 日涨跌幅倒序（前端每页最多 15 只）。
-    """
+              前复权价 = close × qfq_adj_factor。
+        排除：ST 股（名称含 ST）与最新交易日总市值 < 50 亿（total_mv < 500,000 万元）。
+        返回按近 10 日涨跌幅倒序（前端每页最多 15 只）。"""
     from module_mysql_connection import get_mysql_connection, close_connection
 
     conn = get_mysql_connection()
@@ -4667,16 +5046,19 @@ def api_industry_heat_high_mark():
 
 @app.route('/api/industry_heat_strong3d')
 def api_industry_heat_strong3d():
-    """最近 3 个交易日各行业「收盘价>MA5」股票家数占比排名，3 日排名序号相加取总排名前 5。
+    """功能：最近 3 个交易日各行业「收盘价>MA5」股票家数占比排名，3 日排名序号相加取总排名前 5。
+
+    方法：GET
+    参数：无
+    返回：JSON {error}；JSON（结构见实现说明）
 
     计算口径：
-      - 交易日取自 stock_daily_t（行情交易日）；行业映射取 stock_dfcf_industry_t（无日期、稳定）。
-      - 直接用 stock_daily_t.ma5 字段判定 close > ma5（ma5 入库时已算好，个别股票为空则跳过当日）。
-      - 按行业×日聚合「站稳家数/有ma5且有行情家数」占比。
-      - 每天按占比从高到低排名（1 起始，同分按板块名次序），3 日排名序号相加 = 总排名（越小越强）。
-      - 取总排名最小的前 5 个行业（仅统计行业板块.csv 白名单内行业）。
-      - 需最近 3 个交易日数据，不足则返回空。
-    """
+          - 交易日取自 stock_daily_t（行情交易日）；行业映射取 stock_dfcf_industry_t（无日期、稳定）。
+          - 直接用 stock_daily_t.ma5 字段判定 close > ma5（ma5 入库时已算好，个别股票为空则跳过当日）。
+          - 按行业×日聚合「站稳家数/有ma5且有行情家数」占比。
+          - 每天按占比从高到低排名（1 起始，同分按板块名次序），3 日排名序号相加 = 总排名（越小越强）。
+          - 取总排名最小的前 5 个行业（仅统计行业板块.csv 白名单内行业）。
+          - 需最近 3 个交易日数据，不足则返回空。"""
     from module_mysql_connection import get_mysql_connection, close_connection
     from collections import defaultdict
 
@@ -4780,12 +5162,15 @@ def api_industry_heat_strong3d():
 
 @app.route('/api/industry_heat_top_stocks')
 def api_industry_heat_top_stocks():
-    """指定行业中最近 3 个交易日换手率(turnover_rate_f)最高的 5 只股票。
+    """功能：指定行业中最近 3 个交易日换手率(turnover_rate_f)最高的 5 只股票。
+
+    方法：GET
+    参数：query/body 参数 board_name
+    返回：JSON {board_name, dates, rows, total, error}
 
     Query: board_name=板块名
-    返回：{board_name, dates:[3交易日], rows:[{ts_code, stock_name, avg_turnover, turnovers:[3日]}]}
-    换手率取 3 日均值降序取前 5。
-    """
+        返回：JSON {board_name, dates, rows, total, error}
+        换手率取 3 日均值降序取前 5。"""
     from module_mysql_connection import get_mysql_connection, close_connection
     from collections import defaultdict
 
@@ -4849,12 +5234,15 @@ def api_industry_heat_top_stocks():
 
 @app.route('/api/industry_heat_strength_stocks')
 def api_industry_heat_strength_stocks():
-    """指定行业在指定交易日短线强弱得分最高的 5 只股票。
+    """功能：指定行业在指定交易日短线强弱得分最高的 5 只股票。
+
+    方法：GET
+    参数：query/body 参数 board_name、trade_date
+    返回：JSON {board_name, trade_date, rows, total, error}
 
     Query: board_name=板块名 & trade_date=YYYYMMDD
-    返回：{board_name, trade_date, rows:[{ts_code, stock_name, short_strength_score}]}
-    按 short_strength_score 降序取前 5。
-    """
+        返回：JSON {board_name, trade_date, rows, total, error}
+        按 short_strength_score 降序取前 5。"""
     from module_mysql_connection import get_mysql_connection, close_connection
 
     board_name = request.args.get('board_name', '').strip()
@@ -4896,11 +5284,14 @@ def api_industry_heat_strength_stocks():
 
 @app.route('/api/strategy_submit', methods=['POST'])
 def api_strategy_submit():
-    """接收策略类型+名称+描述，保存为 Markdown 文件到 pages/strategy_description/ 目录。
+    """功能：接收策略类型+名称+描述，保存为 Markdown 文件到 pages/strategy_description/ 目录。
+
+    方法：POST
+    参数：query/body 参数 type、name、description
+    返回：JSON {ok, filename, error}
 
     请求体：{type: '条件选股'|'以股选股', name: '策略名称', description: '策略描述Markdown'}
-    文件名：账号-策略类型-策略名称-YYYYMMDD.md；同账号同类型同名策略重新提交时覆盖旧文件
-    """
+        文件名：账号-策略类型-策略名称-YYYYMMDD.md；同账号同类型同名策略重新提交时覆盖旧文件"""
     import re as _re
     import glob as _glob
     payload = request.get_json(silent=True) or {}
@@ -4983,7 +5374,11 @@ def _parse_strategy_filename(account, filename):
 
 @app.route('/api/my_strategies')
 def api_my_strategies():
-    """列出当前登录账号提交的全部策略（文件名以「账号-」前缀过滤），按日期降序。"""
+    """功能：列出当前登录账号提交的全部策略（文件名以「账号-」前缀过滤），按日期降序。
+
+    方法：GET
+    参数：无
+    返回：JSON {strategies, error}"""
     import glob as _glob
     import os as _os
     account = (session.get('account') or '').strip()
@@ -5010,11 +5405,14 @@ def api_my_strategies():
 
 @app.route('/api/my_strategy')
 def api_my_strategy():
-    """读取当前账号名下单个策略文件内容（供编辑回填）。
+    """功能：读取当前账号名下单个策略文件内容（供编辑回填）。
 
-    参数：filename=账号-类型-名称-日期.md（basename，强制账号前缀校验防穿越）。
-    返回：{type, name, date, description}，description 已剥离自动生成的文件头。
-    """
+    方法：GET
+    参数：query/body 参数 filename
+    返回：JSON {filename, type, name, date, description, error}
+
+    参数：query/body 参数 filename
+        返回：JSON {filename, type, name, date, description, error}"""
     import os as _os
     account = (session.get('account') or '').strip()
     if not account:
@@ -5051,17 +5449,24 @@ _find_similar_state = {}   # {script: {status, start, end, rc, duration, log, pi
 
 @app.route('/find_similar')
 def find_similar_page():
-    """以股选股页面：参数输入 + 模板/相似股票 K 线展示。"""
+    """功能：以股选股页面：参数输入 + 模板/相似股票 K 线展示。
+
+    方法：GET
+    参数：query/body 参数 script
+    返回：HTML 页面 pages/以股选股.html"""
     script = request.args.get('script', '').strip()
     return send_from_directory(PAGE_DIR, '以股选股.html')
 
 
 @app.route('/api/find_similar_run', methods=['POST'])
 def api_find_similar_run():
-    """后台执行 find_*similar*.py 脚本，返回启动结果。
+    """功能：后台执行 find_*similar*.py 脚本，返回启动结果。
 
-    请求体：{script: 'find_ma5_shape_similar.py', args: {target: '301171.SZ', ...}}
-    """
+    方法：POST
+    参数：query/body 参数 script、args
+    返回：JSON {state, error}
+
+    请求体：{script: 'find_ma5_shape_similar.py', args: {target: '301171.SZ', ...}}"""
     payload = request.get_json(silent=True) or {}
     script = (payload.get('script') or '').strip()
     # 以股选股脚本白名单：find_*similar*.py（含量价特征余弦策略）
@@ -5190,7 +5595,11 @@ def api_find_similar_run():
 
 @app.route('/api/find_similar_status')
 def api_find_similar_status():
-    """查询以股选股脚本执行状态。"""
+    """功能：查询以股选股脚本执行状态。
+
+    方法：GET
+    参数：query/body 参数 script
+    返回：JSON {statuses}"""
     script = request.args.get('script', '').strip()
     if not script:
         return jsonify({'statuses': {}})
@@ -5201,10 +5610,13 @@ def api_find_similar_status():
 
 @app.route('/api/find_similar_results')
 def api_find_similar_results():
-    """从日志中解析以股选股执行结果（相似股票列表）。
+    """功能：从日志中解析以股选股执行结果（相似股票列表）。
 
-    解析日志中 "🔥 相似度排名前N：" 之后的股票列表行。
-    """
+    方法：GET
+    参数：query/body 参数 script
+    返回：JSON {template_code, template_name, result_date, stocks, error}
+
+    解析日志中 "🔥 相似度排名前N：" 之后的股票列表行。"""
     script = request.args.get('script', '').strip()
     with _manual_lock:
         s = _find_similar_state.get(script)
@@ -5314,7 +5726,11 @@ def api_find_similar_results():
 
 @app.route('/api/kline_range')
 def api_kline_range():
-    """返回指定股票在指定日期范围内的日K数据。"""
+    """功能：返回指定股票在指定日期范围内的日K数据。
+
+    方法：GET
+    参数：query/body 参数 code、start、end
+    返回：JSON {ts_code, stock_name, klines, basic, error}"""
     code = request.args.get('code', '').strip()
     start = request.args.get('start', '').strip()
     end = request.args.get('end', '').strip()
@@ -5490,13 +5906,21 @@ def _monitor_rule_row(row):
 
 @app.route('/monitor')
 def monitor_page():
-    """监控管理页：监控信息（预警日志）+ 监控规则（增删改）。"""
+    """功能：监控管理页：监控信息（预警日志）+ 监控规则（增删改）。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/股票监控.html"""
     return send_from_directory(PAGE_DIR, '股票监控.html')
 
 
 @app.route('/api/monitor/rules', methods=['GET'])
 def api_monitor_rules():
-    """返回监控规则列表（按当前登录账号隔离）；可选 ts_code 过滤。is_valid 表示当前日期是否在有效期内。"""
+    """功能：返回监控规则列表（按当前登录账号隔离）；可选 ts_code 过滤。is_valid 表示当前日期是否在有效期内。
+
+    方法：GET
+    参数：query/body 参数 ts_code
+    返回：JSON {ok, rules, error}"""
     account = (session.get('account') or '').strip()
     code = (request.args.get('ts_code') or '').strip().upper()
     sql = """
@@ -5519,7 +5943,11 @@ def api_monitor_rules():
 
 @app.route('/api/monitor/rules', methods=['POST'])
 def api_monitor_rule_create():
-    """新增监控规则：规则内容必填（规则类型+参数）、有效期必填。"""
+    """功能：新增监控规则：规则内容必填（规则类型+参数）、有效期必填。
+
+    方法：POST
+    参数：query/body 参数 ts_code、code、rule_type、rule_params、params、stock_name
+    返回：JSON {ok, error, id, rule_content, stock_name}"""
     data = request.get_json(silent=True) or {}
     ts_code = _monitor_norm_code(data.get('ts_code') or data.get('code'))
     if not ts_code:
@@ -5562,7 +5990,11 @@ def api_monitor_rule_create():
 
 @app.route('/api/monitor/rules/<int:rule_id>', methods=['PUT'])
 def api_monitor_rule_update(rule_id):
-    """修改监控规则（规则类型/参数/有效期）。"""
+    """功能：修改监控规则（规则类型/参数/有效期）。
+
+    方法：PUT
+    参数：query/body 参数 rule_type、rule_params、params、start_date、end_date
+    返回：JSON {ok, rule_content, error}"""
     data = request.get_json(silent=True) or {}
     account = (session.get('account') or '').strip()
     rows = query_db("SELECT id, rule_type, rule_params, start_date, end_date "
@@ -5613,7 +6045,11 @@ def api_monitor_rule_update(rule_id):
 
 @app.route('/api/monitor/rules/<int:rule_id>', methods=['DELETE'])
 def api_monitor_rule_delete(rule_id):
-    """删除监控规则（同时删除该规则的预警日志）。仅允许删除当前账号自己的规则。"""
+    """功能：删除监控规则（同时删除该规则的预警日志）。仅允许删除当前账号自己的规则。
+
+    方法：DELETE
+    参数：无
+    返回：JSON {ok, error}"""
     account = (session.get('account') or '').strip()
     conn = get_mysql_connection()
     if not conn:
@@ -5638,7 +6074,11 @@ def api_monitor_rule_delete(rule_id):
 
 @app.route('/api/monitor/logs')
 def api_monitor_logs():
-    """返回有效期内的预警信息列表（stock_monitor_log_t + 规则有效期）。"""
+    """功能：返回有效期内的预警信息列表（stock_monitor_log_t + 规则有效期）。
+
+    方法：GET
+    参数：query/body 参数 ts_code
+    返回：JSON {ok, logs, error}"""
     account = (session.get('account') or '').strip()
     code = (request.args.get('ts_code') or '').strip().upper()
     sql = """
@@ -5678,7 +6118,11 @@ def api_monitor_logs():
 
 @app.route('/api/monitor/today_count')
 def api_monitor_today_count():
-    """返回当天被触发的监控规则条数（去重规则），用于导航栏红色角标。"""
+    """功能：返回当天被触发的监控规则条数（去重规则），用于导航栏红色角标。
+
+    方法：GET
+    参数：无
+    返回：JSON {ok, count, error}"""
     account = (session.get('account') or '').strip()
     rows = query_db(
         "SELECT COUNT(DISTINCT rule_id) AS n FROM stock_monitor_log_t "
