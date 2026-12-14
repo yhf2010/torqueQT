@@ -660,6 +660,28 @@ def api_my_stocks_top():
     return jsonify(result)
 
 
+@app.route('/api/my_stocks/tag', methods=['POST'])
+def api_my_stocks_tag():
+    """功能：设置或清空当前账号股票池中某只股票的标签。
+
+    方法：POST
+    参数：body 参数 ts_code、tag（短线波段/中线观察/长线慢买，空字符串表示清空）
+    返回：JSON {ok, ts_code, tag} / {error}
+
+    仅做请求转发与响应，业务逻辑由 calc_my_stock.set_stock_tag() 封装。
+    请求体：{ts_code: '600000.SH', tag: '短线波段'}（account 取当前登录 session）"""
+    data = request.get_json(silent=True) or {}
+    account = (session.get('account') or '').strip()
+    if not account:
+        return jsonify({'error': '未登录'}), 401
+
+    from calc_my_stock import set_stock_tag
+    result = set_stock_tag(account, data.get('ts_code'), data.get('tag') or '')
+    if 'error' in result:
+        return jsonify(result), 500
+    return jsonify(result)
+
+
 @app.route('/stock')
 def stock_detail():
     """功能：返回 pages/ 下的个股K线详情页（股票代码由 ?code= 提供，前端解析）。
@@ -5069,6 +5091,75 @@ def api_industry_heat_high_mark():
         close_connection(conn)
 
 
+@app.route('/api/industry_heat_limit_up_down')
+def api_industry_heat_limit_up_down():
+    """功能：行业热度页「当日涨/跌停」卡片：最新交易日达到指定涨跌停阈值的股票列表。
+
+    方法：GET
+    参数：无
+    返回：JSON {trade_date, limit_up_count, limit_down_count, rows, total, error}
+
+    判定口径：当日收盘价 / 前收盘价，上证主板与深证主板 >109% 为涨停、<91% 为跌停；
+    创业板与科创板 >119% 为涨停、<81% 为跌停。代码前缀 60/00 为主板，30 为创业板，
+    68 为科创板；使用严格大于/小于，不包含北交所。"""
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'error': '数据库连接失败'}), 500
+    try:
+        with conn.cursor() as cur:
+            cur.execute('SELECT MAX(trade_date) AS d FROM stock_daily_t')
+            row = cur.fetchone()
+            trade_date = row['d'] if row else ''
+            if not trade_date:
+                return jsonify({'trade_date': '', 'limit_up_count': 0,
+                                'limit_down_count': 0, 'rows': [], 'total': 0,
+                                'error': '暂无行情数据'})
+            cur.execute(
+                "SELECT d.ts_code, s.stock_name, s.industry, d.close, d.pre_close, "
+                "       d.close / d.pre_close AS close_ratio, "
+                "       CASE "
+                "         WHEN d.ts_code LIKE '30%%.SZ' THEN '创业板' "
+                "         WHEN d.ts_code LIKE '68%%.SH' THEN '科创板' "
+                "         WHEN d.ts_code LIKE '60%%.SH' THEN '上证主板' "
+                "         ELSE '深证主板' END AS board_name, "
+                "       CASE "
+                "         WHEN ((d.ts_code LIKE '60%%.SH' OR d.ts_code LIKE '00%%.SZ') "
+                "               AND d.close / d.pre_close > 1.09) "
+                "           OR ((d.ts_code LIKE '30%%.SZ' OR d.ts_code LIKE '68%%.SH') "
+                "               AND d.close / d.pre_close > 1.19) "
+                "         THEN '涨停' ELSE '跌停' END AS limit_type "
+                "FROM stock_daily_t d "
+                "LEFT JOIN stock_info_t s "
+                "  ON d.ts_code COLLATE utf8mb4_unicode_ci = s.ts_code COLLATE utf8mb4_unicode_ci "
+                "WHERE d.trade_date = %s AND d.close > 0 AND d.pre_close > 0 "
+                "  AND (((d.ts_code LIKE '60%%.SH' OR d.ts_code LIKE '00%%.SZ') "
+                "        AND (d.close / d.pre_close > 1.09 OR d.close / d.pre_close < 0.91)) "
+                "    OR ((d.ts_code LIKE '30%%.SZ' OR d.ts_code LIKE '68%%.SH') "
+                "        AND (d.close / d.pre_close > 1.19 OR d.close / d.pre_close < 0.81))) "
+                "ORDER BY close_ratio DESC", (trade_date,))
+            raw = cur.fetchall()
+        rows = []
+        for r in raw:
+            ratio = float(r['close_ratio'])
+            rows.append({
+                'ts_code': r['ts_code'],
+                'stock_name': r['stock_name'] or '',
+                'limit_type': r['limit_type'],
+                'board_name': r['board_name'],
+                'industry': r['industry'] or '',
+                'close': float(r['close']),
+                'pre_close': float(r['pre_close']),
+                'pct_chg': round((ratio - 1) * 100, 2),
+            })
+        up_count = sum(1 for r in rows if r['limit_type'] == '涨停')
+        return jsonify({'trade_date': trade_date,
+                        'limit_up_count': up_count,
+                        'limit_down_count': len(rows) - up_count,
+                        'rows': rows, 'total': len(rows)})
+    finally:
+        close_connection(conn)
+
+
 @app.route('/api/industry_heat_strong3d')
 def api_industry_heat_strong3d():
     """功能：最近 3 个交易日各行业「收盘价>MA5」股票家数占比排名，3 日排名序号相加取总排名前 5。
@@ -5931,7 +6022,7 @@ def _monitor_rule_row(row):
 
 @app.route('/monitor')
 def monitor_page():
-    """功能：监控管理页：监控信息（预警日志）+ 监控规则（增删改）。
+    """功能：监控管理页：监控信息（预警日志）+ 规则配置（规则查询、编辑与删除）。
 
     方法：GET
     参数：无

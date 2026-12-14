@@ -49,8 +49,14 @@
     '.mon-existing h4{margin:0 0 6px;font-size:12px;color:#8fa0b6;font-weight:600}',
     '.mon-existing ul{margin:0;padding:0}',
     '.mon-existing li{list-style:none;margin:0 0 6px;padding:6px 8px;background:#0f141b;border-radius:5px;',
+    'display:flex;align-items:flex-start;justify-content:space-between;gap:8px;',
     'font-size:12px;color:#b9c5d4;line-height:1.5}',
-    '.mon-existing .meta{color:#7d8b9e;font-size:11px}'
+    '.mon-existing .meta{color:#7d8b9e;font-size:11px}',
+    '.mon-rule-main{flex:1;min-width:0}',
+    '.mon-rule-del{flex:0 0 auto;padding:2px 8px;border:1px solid #63363d;border-radius:5px;',
+    'background:transparent;color:#ef7777;font-size:11px;cursor:pointer}',
+    '.mon-rule-del:hover{background:#3a2025;color:#ff9a9a}',
+    '.mon-rule-del:disabled{opacity:.5;cursor:not-allowed}'
   ].join('');
 
   var state = { code: '', name: '', rule: null, onSaved: null, built: false };
@@ -106,6 +112,10 @@
     });
     typeSel.addEventListener('change', function () { renderParams(null); msgEl.textContent = ''; });
     saveBtn.addEventListener('click', save);
+    existingBox.addEventListener('click', function (e) {
+      var btn = e.target.closest('.mon-rule-del');
+      if (btn) deleteRule(btn);
+    });
     state.built = true;
   }
 
@@ -193,14 +203,41 @@
           ul.innerHTML = '<li class="meta">暂无规则</li>';
           return;
         }
-        ul.innerHTML = rules.slice(0, 8).map(function (r) {
+        ul.innerHTML = rules.map(function (r) {
           var status = r.is_valid ? '<span style="color:#34a853">生效中</span>'
                                   : '<span style="color:#8fa0b6">未生效/已过期</span>';
-          return '<li><div>' + esc(r.rule_content) + '</div>' +
-                 '<div class="meta">' + esc(r.start_date) + ' ~ ' + esc(r.end_date) + ' · ' + status + '</div></li>';
+          var id = parseInt(r.id, 10) || 0;
+          return '<li><div class="mon-rule-main"><div>' + esc(r.rule_content) + '</div>' +
+                 '<div class="meta">' + esc(r.start_date) + ' ~ ' + esc(r.end_date) + ' · ' + status + '</div></div>' +
+                 '<button type="button" class="mon-rule-del" data-rule-id="' + id + '">删除</button></li>';
         }).join('');
       })
       .catch(function () { ul.innerHTML = '<li class="meta">规则加载失败</li>'; });
+  }
+
+  function deleteRule(btn) {
+    var id = parseInt(btn.getAttribute('data-rule-id'), 10) || 0;
+    if (!id) return;
+    btn.disabled = true;
+    btn.textContent = '删除中…';
+    fetch('/api/monitor/rules/' + id, { method: 'DELETE' })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d.ok) throw new Error((res.d && res.d.error) || '删除失败');
+        // 若正在编辑被删除的规则，自动切回新增模式，避免再次保存时提示规则不存在
+        if (state.rule && parseInt(state.rule.id, 10) === id) {
+          state.rule = null;
+          titleEl.textContent = '监控预警';
+          saveBtn.textContent = '保存规则';
+        }
+        setMsg('规则已删除', 'ok');
+        loadExisting();
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = '删除';
+        alert(e.message || '删除失败');
+      });
   }
 
   function save() {

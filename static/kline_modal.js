@@ -782,7 +782,7 @@
     var poolBtn = document.getElementById('addToPoolBtn');
     if (poolBtn) poolBtn.addEventListener('click', function () {
       if (!state.code || !window.AddToPool) return;
-      AddToPool.add({ ts_code: state.code, stock_name: state.name,
+      AddToPool.toggle({ ts_code: state.code, stock_name: state.name,
                       trade_date: state.date, button: this });
     });
     // 监控预警（组件通用：脚本按需加载，页面无需单独引入 monitor_alert.js）

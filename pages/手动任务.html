@@ -91,6 +91,9 @@
                     font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; }
   .detail-head { font-size: 12px; color: #6b7684; margin: 0 0 6px; }
   .empty { text-align: center; color: #8a94a3; padding: 70px 0; font-size: 15px; }
+  #taskBody tr.task-toggle-row td { text-align: center; color: #1a73e8; cursor: pointer;
+                                   background: #f7faff; font-size: 13px; }
+  #taskBody tr.task-toggle-row td:hover { background: #edf4ff; text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -171,6 +174,8 @@
 <script>
 let allTasks = [];
 let pollTimer = null;
+let showAllTasks = false;
+const RECENT_TASK_COUNT = 5;
 const expanded = new Set();   // 保持刷新后展开状态：run_id
 const taskBody = document.getElementById('taskBody');
 const notice = document.getElementById('notice');
@@ -250,7 +255,10 @@ function render() {
     return;
   }
 
-  taskBody.innerHTML = tasks.map((t, i) => {
+  const visibleTasks = (!showAllTasks && tasks.length > RECENT_TASK_COUNT)
+    ? tasks.slice(0, RECENT_TASK_COUNT) : tasks;
+
+  taskBody.innerHTML = visibleTasks.map((t, i) => {
     const logCell = t.log
       ? '<a class="log-link" data-idx="' + i + '">查看</a>'
       : '<span class="muted">-</span>';
@@ -272,11 +280,26 @@ function render() {
       + '</tr>';
   }).join('');
 
+  if (tasks.length > RECENT_TASK_COUNT) {
+    taskBody.innerHTML += '<tr class="task-toggle-row"><td colspan="10">'
+      + (showAllTasks ? '收起，仅显示最近 ' + RECENT_TASK_COUNT + ' 个任务 ▴'
+                      : '展开其余 ' + (tasks.length - RECENT_TASK_COUNT) + ' 个任务 ▾')
+      + '</td></tr>';
+  }
+
+  const toggleRow = taskBody.querySelector('.task-toggle-row');
+  if (toggleRow) {
+    toggleRow.addEventListener('click', () => {
+      showAllTasks = !showAllTasks;
+      render();
+    });
+  }
+
   // 绑定取消按钮
   taskBody.querySelectorAll('.cancel-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const idx = Number(btn.dataset.idx);
-      const task = tasks[idx];
+      const task = visibleTasks[idx];
       cancelTask(task.run_id, task.script);
     });
   });
@@ -291,7 +314,7 @@ function render() {
   // 恢复展开状态（刷新日志内容）
   taskBody.querySelectorAll('tr[data-run]').forEach(tr => {
     if (expanded.has(tr.dataset.run)) {
-      const task = tasks.find(t => t.run_id === tr.dataset.run);
+      const task = visibleTasks.find(t => t.run_id === tr.dataset.run);
       if (task) toggleDetail(tr, task);
     }
   });
@@ -326,7 +349,10 @@ async function refresh() {
 }
 
 document.getElementById('refreshBtn').addEventListener('click', refresh);
-document.getElementById('fStatus').addEventListener('change', render);
+document.getElementById('fStatus').addEventListener('change', function() {
+  showAllTasks = false;
+  render();
+});
 refresh();
 </script>
 </body>

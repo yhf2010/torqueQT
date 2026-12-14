@@ -167,6 +167,7 @@
 
   <div class="tabs">
     <button type="button" class="active" data-tab="industry" onclick="switchTab('industry')">行业热度</button>
+    <button type="button" data-tab="limit" onclick="switchTab('limit')">当日涨/跌停</button>
     <button type="button" data-tab="highmark" onclick="switchTab('highmark')">高标</button>
   </div>
 
@@ -209,6 +210,29 @@
     </div>
   </section>
   </div><!-- /paneIndustry -->
+
+  <div id="paneLimit" style="display:none">
+    <div class="hm-head" id="limitHead">加载中…</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th class="center" style="width:56px">序号</th>
+          <th class="left">股票代码</th>
+          <th class="left">股票名称</th>
+          <th class="center">类型</th>
+          <th class="left">所属板块</th>
+          <th class="left sortable" onclick="sortLimitBy('industry')">行业<span class="arrow" id="limitIndustryArrow"></span></th>
+          <th>收盘价</th>
+          <th>前收盘价</th>
+          <th class="sortable" onclick="sortLimitBy('pct_chg')">当日涨跌幅<span class="arrow" id="limitPctArrow"></span></th>
+        </tr></thead>
+        <tbody id="limitBody">
+          <tr><td colspan="9" class="loading">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pager" id="limitPager"></div>
+  </div>
 
   <div id="paneHighMark" style="display:none">
     <div class="hm-head" id="hmHead">加载中…</div>
@@ -712,13 +736,133 @@ const HM_PAGE_SIZE = 15;      // 每页最多 15 只
 let _hmRows = [], _hmPage = 1, _hmLoaded = false;
 let _hmOrder = 'desc';        // 近10日涨跌幅排序：desc 倒序 / asc 正序
 
+const LIMIT_PAGE_SIZE = 15;   // 当日涨/跌停每页最多 15 只
+let _limitRows = [], _limitPage = 1, _limitLoaded = false;
+let _limitSortKey = '', _limitSortOrder = '';   // 当前排序字段与方向
+
 function switchTab(name) {
+  const isIndustry = (name === 'industry');
+  const isLimit = (name === 'limit');
   const isHm = (name === 'highmark');
   document.querySelectorAll('.tabs button').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === name));
-  document.getElementById('paneIndustry').style.display = isHm ? 'none' : '';
+  document.getElementById('paneIndustry').style.display = isIndustry ? '' : 'none';
+  document.getElementById('paneLimit').style.display = isLimit ? '' : 'none';
   document.getElementById('paneHighMark').style.display = isHm ? '' : 'none';
+  if (isLimit && !_limitLoaded) loadDailyLimit();
   if (isHm && !_hmLoaded) loadHighMark();
+}
+
+function loadDailyLimit() {
+  _limitLoaded = true;
+  fetch('/api/industry_heat_limit_up_down').then(r => r.json()).then(d => {
+    _limitRows = d.rows || [];
+    const head = document.getElementById('limitHead');
+    if (d.trade_date) {
+      head.innerHTML = `${fmtDate(d.trade_date)} 收盘：涨停 <b>${d.limit_up_count || 0}</b> 只，`
+        + `跌停 ${d.limit_down_count || 0} 只；按当日收盘价/前收盘价判定`;
+    } else {
+      head.textContent = d.error || '暂无数据';
+    }
+    // 涨停按涨幅降序，跌停按跌幅升序
+    _limitRows.sort((a, b) => {
+      if (a.limit_type !== b.limit_type) return a.limit_type === '涨停' ? -1 : 1;
+      return a.limit_type === '涨停'
+        ? Number(b.pct_chg) - Number(a.pct_chg)
+        : Number(a.pct_chg) - Number(b.pct_chg);
+    });
+    _limitSortKey = '';
+    _limitSortOrder = '';
+    document.getElementById('limitIndustryArrow').textContent = '';
+    document.getElementById('limitPctArrow').textContent = '';
+    _limitPage = 1;
+    renderDailyLimit();
+  }).catch(() => {
+    _limitLoaded = false;
+    document.getElementById('limitBody').innerHTML =
+      '<tr><td colspan="9" class="empty">加载失败，请刷新重试</td></tr>';
+  });
+}
+
+// 点击「行业」或「当日涨跌幅」表头排序，空值始终排末尾
+function sortLimitBy(key) {
+  _limitSortOrder = _limitSortKey === key
+    ? (_limitSortOrder === 'asc' ? 'desc' : 'asc')
+    : (key === 'pct_chg' ? 'desc' : 'asc');
+  _limitSortKey = key;
+  const dir = _limitSortOrder === 'asc' ? 1 : -1;
+  _limitRows.sort((a, b) => {
+    const av = a[key], bv = b[key];
+    if ((av == null || av === '') && (bv == null || bv === ''))
+      return String(a.ts_code).localeCompare(String(b.ts_code));
+    if (av == null || av === '') return 1;
+    if (bv == null || bv === '') return -1;
+    const cmp = key === 'pct_chg'
+      ? Number(av) - Number(bv)
+      : String(av).localeCompare(String(bv), 'zh-CN');
+    return cmp !== 0 ? cmp * dir : String(a.ts_code).localeCompare(String(b.ts_code));
+  });
+  document.getElementById('limitIndustryArrow').textContent =
+    key === 'industry' ? (_limitSortOrder === 'asc' ? '▲' : '▼') : '';
+  document.getElementById('limitPctArrow').textContent =
+    key === 'pct_chg' ? (_limitSortOrder === 'asc' ? '▲' : '▼') : '';
+  _limitPage = 1;
+  renderDailyLimit();
+}
+
+function renderDailyLimit() {
+  const total = _limitRows.length;
+  const body = document.getElementById('limitBody');
+  if (!total) {
+    body.innerHTML = '<tr><td colspan="9" class="empty">当日无满足条件的涨/跌停股票</td></tr>';
+    document.getElementById('limitPager').innerHTML = '';
+    return;
+  }
+  const totalPages = Math.ceil(total / LIMIT_PAGE_SIZE);
+  if (_limitPage > totalPages) _limitPage = totalPages;
+  const start = (_limitPage - 1) * LIMIT_PAGE_SIZE;
+  body.innerHTML = _limitRows.slice(start, start + LIMIT_PAGE_SIZE).map((r, i) => {
+    const code = esc(r.ts_code);
+    const name = esc(r.stock_name);
+    const isUp = r.limit_type === '涨停';
+    const cls = isUp ? 'pos' : 'neg';
+    const pct = Number(r.pct_chg);
+    return `<tr class="stock-row" data-code="${code}" data-name="${name}" onclick="openKlineModal(this)">
+      <td class="center muted">${start + i + 1}</td>
+      <td class="left">${code}</td>
+      <td class="left">${name}</td>
+      <td class="center ${cls}"><b>${esc(r.limit_type)}</b></td>
+      <td class="left">${esc(r.board_name)}</td>
+      <td class="left">${esc(r.industry || '-')}</td>
+      <td>${Number(r.close).toFixed(2)}</td>
+      <td>${Number(r.pre_close).toFixed(2)}</td>
+      <td class="${cls}"><b>${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</b></td>
+    </tr>`;
+  }).join('');
+  renderLimitPager(totalPages, total);
+}
+
+function renderLimitPager(totalPages, total) {
+  const pager = document.getElementById('limitPager');
+  if (totalPages <= 1) {
+    pager.innerHTML = '<span class="info">共 ' + total + ' 只</span>';
+    return;
+  }
+  let html = '<span class="info">第 ' + _limitPage + '/' + totalPages + ' 页，共 ' + total + ' 只</span>';
+  html += '<button onclick="gotoLimitPage(1)"' + (_limitPage === 1 ? ' disabled' : '') + '>首页</button>';
+  html += '<button onclick="gotoLimitPage(' + (_limitPage - 1) + ')"' + (_limitPage === 1 ? ' disabled' : '') + '>上一页</button>';
+  pageNumbers(_limitPage, totalPages).forEach(n => {
+    if (n === '...') html += '<span class="ellipsis">…</span>';
+    else html += '<button class="' + (n === _limitPage ? 'active' : '') + '" onclick="gotoLimitPage(' + n + ')">' + n + '</button>';
+  });
+  html += '<button onclick="gotoLimitPage(' + (_limitPage + 1) + ')"' + (_limitPage === totalPages ? ' disabled' : '') + '>下一页</button>';
+  html += '<button onclick="gotoLimitPage(' + totalPages + ')"' + (_limitPage === totalPages ? ' disabled' : '') + '>末页</button>';
+  pager.innerHTML = html;
+}
+
+function gotoLimitPage(n) {
+  _limitPage = n;
+  renderDailyLimit();
 }
 
 function loadHighMark() {

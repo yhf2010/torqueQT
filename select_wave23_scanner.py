@@ -9,7 +9,8 @@ wave23_scanner.py — 波浪理论 2浪末 / 3浪初 识别器
 选股条件（scan_db 入库，需全部满足）：
 1. 数据：前复权日线取最近 60~120 根（不足 60 根不参与识别）。
 2. 基础门槛：最新日总市值 100 亿 ~ 2000 亿；最新日成交额 > 5 亿；剔除 ST。
-3. 结构：1 浪涨幅 ≥ 15%，2 浪回撤处于 0.382~0.786 且不跌破 P0。
+3. 结构：1 浪涨幅 ≥ 15%，1 浪 ≥ 10 个交易日（MIN_WAVE1_DAYS），
+   2 浪 ≥ 5 个交易日（MIN_WAVE2_DAYS），2 浪回撤处于 0.382~0.786 且不跌破 P0。
 4. 2 浪末综合评分 ≥ 65 分（价位/时间/量能/均线/MACD/KDJ）。
 5. 入选状态（phase）：WAVE2_OBSERVE、WAVE2_END_SIGNAL、WAVE3_EARLY。
 6. 最近 3 个交易日 MA5 斜率 > 0（MA5_最新 > MA5_3个交易日前）。
@@ -73,6 +74,8 @@ MA30_DEVIATION_MAX = 0.10          # 入选附加条件：|收盘 - MA30| / MA30
 
 # ---------------- 常量（阈值均可按品种波动性调整） ----------------
 MIN_WAVE1_RISE   = 0.15      # 1浪最小涨幅 15%
+MIN_WAVE1_DAYS   = 10        # 1浪最少交易日数（T1索引-P0索引）
+MIN_WAVE2_DAYS   = 5         # 2浪最少交易日数（最新索引-T1索引）
 RETRACE_CORE     = (0.50, 0.618)   # 核心回撤区（满分）
 RETRACE_OK       = (0.382, 0.786)  # 合格回撤区（半分）
 TIME_CORE        = (0.618, 1.0)    # 2浪/1浪 时长比核心区
@@ -273,12 +276,13 @@ def analyze(df: pd.DataFrame, name: str = "",
     candidates = []
     hi_iter = list(ph)
     for p0_idx, p0_low in pl:
-        t1 = next(((i, h) for i, h in hi_iter if i > p0_idx + 3), None)
+        t1 = next(((i, h) for i, h in hi_iter
+                       if i - p0_idx >= MIN_WAVE1_DAYS), None)
         if not t1:
             continue
         t1_idx, t1_high = t1
         rise = t1_high / p0_low - 1
-        if rise >= min_rise and t1_idx < n - 5:   # T1 之后须有调整空间
+        if rise >= min_rise and t1_idx < n - MIN_WAVE2_DAYS:   # 2浪须有足够的调整交易日
             candidates.append((p0_idx, p0_low, t1_idx, t1_high, rise))
     if not candidates:
         return res

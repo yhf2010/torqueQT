@@ -604,7 +604,7 @@ document.getElementById('slopeToolBtn').addEventListener('click', function () {
 // 右上角：加入我的股票池
 document.getElementById('addToPoolBtn').addEventListener('click', function () {
   if (!_klineModalCode || !window.AddToPool) return;
-  AddToPool.add({ ts_code: _klineModalCode, stock_name: _klineModalName,
+  AddToPool.toggle({ ts_code: _klineModalCode, stock_name: _klineModalName,
                   trade_date: _klineModalDate, button: this });
 });
 

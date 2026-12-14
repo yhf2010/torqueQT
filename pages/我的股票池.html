@@ -94,14 +94,20 @@
   .empty .icon { font-size: 36px; margin-bottom: 8px; }
   /* 勾选框列 */
   td input[type="checkbox"], th input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; }
-  /* 自增序号列 */
-  th.seq-col, td.seq-col { text-align: center; color: #888; width: 52px; }
-  /* 置顶列：★ 已置顶 / ☆ 未置顶 */
-  th.pin-col, td.pin-col { text-align: center; width: 44px; padding-left: 4px; padding-right: 4px; }
-  .pin-btn { background: none; border: none; cursor: pointer; padding: 0 2px;
-             font-size: 16px; line-height: 1; color: #c3c9d2; }
+  /* 序号与置顶合并：数字显示在圆圈中心，橙色圆圈表示已置顶 */
+  th.pin-col, td.pin-col { text-align: center; width: 58px; padding-left: 4px; padding-right: 4px; }
+  .pin-btn { position: relative; display: inline-block; width: 30px; height: 30px;
+             background: none; border: none; cursor: pointer; padding: 0; color: #c3c9d2; }
+  .pin-circle { display: block; width: 22px; height: 22px; margin: 4px;
+                border: 2px solid currentColor; border-radius: 50%; background: #fff; }
+  .pin-num { position: absolute; left: 50%; top: 51%; transform: translate(-50%, -50%);
+             font-size: 9px; line-height: 1; font-weight: 700; color: #d93025; pointer-events: none; }
   .pin-btn:hover { color: #1a73e8; }
   .pin-btn.on { color: #f5a623; }
+  .pin-btn.on .pin-circle { background: #fff3d6; }
+  .stock-tag { min-width: 96px; padding: 3px 5px; border: 1px solid #cbd5e1;
+               border-radius: 5px; background: #fff; color: #333; font-size: 12px; }
+  .stock-tag:disabled { background: #f1f5f9; color: #999; }
   /* 行点击弹出K线浮层 */
   tbody tr.data-row { cursor: pointer; }
   .kline-loading { text-align: center; padding: 40px; color: #888; font-size: 14px; }
@@ -294,10 +300,12 @@ function refreshHeldCodes() {
   }).catch(() => {});
 }
 const PAGE_SIZE = 12;           // 每页最多 12 条
+const STOCK_TAGS = ['短线波段', '中线观察', '长线慢买'];
 let currentPage = 1;            // 当前页码
 // ---- 顶部筛选状态 ----
 let _filterDate = '';           // 入选日期筛选（YYYYMMDD，空=全部）
 let _filterStrategy = '';       // 入选策略筛选（空=全部）
+let _filterTag = null;          // 标签筛选（null=全部，''=未设置）
 // ---- 排序状态 ----
 let _sortKey = null;            // 排序字段: max_gain / max_drop / gain_to_date / sss
 let _sortDir = 'desc';          // desc(降序,默认) / asc(升序)
@@ -321,6 +329,7 @@ function loadMyStocks() {
       currentPage = 1;
       _filterDate = '';
       _filterStrategy = '';
+      _filterTag = null;
       _sssMap = {};   // 数据刷新时清空得分缓存
       populateFilters();
       renderTable();
@@ -350,8 +359,7 @@ function renderTable() {
 
   let html = '<table><thead><tr>';
   html += '<th><input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)"></th>';
-  html += '<th class="pin-col" title="点击★将股票置顶到第一行">置顶</th>';
-  html += '<th class="seq-col">序号</th>';
+  html += '<th class="pin-col" title="圆圈中心为序号，点击圆圈置顶/取消置顶">序号/置顶</th>';
   html += '<th class="left">股票代码</th><th class="left">股票名称</th>';
   html += '<th>入选日期</th><th>入选价</th><th>至今收盘</th>';
   html += '<th>区间最高</th><th>区间最低</th>';
@@ -359,17 +367,25 @@ function renderTable() {
   html += '<th class="sortable" onclick="toggleSort(\'max_drop\')">区间最大跌幅<span class="arrow' + (_sortKey==='max_drop'?' active':'') + '">' + (_sortKey==='max_drop'?(_sortDir==='desc'?'▼':'▲'):'▾') + '</span></th>';
   html += '<th class="sortable" onclick="toggleSort(\'gain_to_date\')">至今涨幅<span class="arrow' + (_sortKey==='gain_to_date'?' active':'') + '">' + (_sortKey==='gain_to_date'?(_sortDir==='desc'?'▼':'▲'):'▾') + '</span></th>';
   html += '<th class="sortable" onclick="toggleSort(\'sss\')"><a href="/sss/framework" target="_blank" style="color:inherit;text-decoration:none" title="点击查看说明" onclick="event.stopPropagation()">短线强弱得分</a><sup style="font-size:11px;color:#aaa;cursor:help;margin-left:2px" title="点击查看说明" onclick="event.stopPropagation()">?</sup>' + (_sssLoading ? '<span style="font-size:11px;margin-left:4px;color:#ffe082">加载中…</span>' : '') + '<span class="arrow' + (_sortKey==='sss'?' active':'') + '">' + (_sortKey==='sss'?(_sortDir==='desc'?'▼':'▲'):'▾') + '</span></th>';
+  const tagFilterValue = _filterTag === null ? '__all__' : _filterTag;
+  const tagFilterOptions = STOCK_TAGS.map(t =>
+    '<option value="' + t + '"' + (tagFilterValue === t ? ' selected' : '') + '>' + t + '</option>').join('');
   html += '<th class="left">入选策略</th>';
+  html += '<th class="left"><select id="tagFilter" class="stock-tag" title="按标签筛选"'
+        + ' onchange="onTagFilterChange(this.value)">'
+        + '<option value="__all__"' + (tagFilterValue === '__all__' ? ' selected' : '') + '>全部标签</option>'
+        + '<option value=""' + (tagFilterValue === '' ? ' selected' : '') + '>未设置</option>'
+        + tagFilterOptions + '</select></th>';
   html += '</tr></thead><tbody>';
   pageRows.forEach((r, idx) => {
     html += '<tr class="data-row">';
     html += '<td><input type="checkbox" class="row-cb" data-code="' + r.ts_code + '" data-name="' + (r.stock_name||'').replace(/"/g,'&quot;') + '"></td>';
     const isTop = Number(r.is_top) === 1;
     html += '<td class="pin-col"><button type="button" class="pin-btn' + (isTop ? ' on' : '') + '"'
-          + ' title="' + (isTop ? '取消置顶' : '置顶到第一行') + '"'
+          + ' title="序号 ' + (start + idx + 1) + '；' + (isTop ? '点击取消置顶' : '点击置顶到第一行') + '"'
           + ' onclick="event.stopPropagation();toggleTop(\'' + r.ts_code + '\')">'
-          + (isTop ? '★' : '☆') + '</button></td>';
-    html += '<td class="seq-col">' + (start + idx + 1) + '</td>';
+          + '<span class="pin-circle"></span>'
+          + '<span class="pin-num">' + (start + idx + 1) + '</span></button></td>';
     html += '<td class="left">' + r.ts_code + '</td>';
     html += '<td class="left">' + (r.stock_name || '') + heldStar(r.ts_code) + '</td>';
     html += '<td>' + r.selected_date + '</td>';
@@ -383,6 +399,14 @@ function renderTable() {
     html += '<td class="' + (gtd != null && gtd >= 0 ? 'pos' : 'neg') + '">' + fmtPct(gtd) + '</td>';
         html += '<td class="sss-cell" data-code="' + r.ts_code + '"><span class="null">…</span></td>';
         html += '<td class="left">' + (r.strategy_name || '—') + '</td>';
+    const tag = r.tag || '';
+    const tagOptions = STOCK_TAGS.map(t =>
+      '<option value="' + t + '"' + (tag === t ? ' selected' : '') + '>' + t + '</option>').join('');
+    html += '<td class="left"><select class="stock-tag" data-value="' + tag + '"'
+          + ' onclick="event.stopPropagation()"'
+          + ' onchange="event.stopPropagation();changeStockTag(\'' + r.ts_code + '\', this)">'
+          + '<option value=""' + (tag ? '' : ' selected') + '>未设置</option>'
+          + tagOptions + '</select></td>';
     html += '</tr>';
   });
   html += '</tbody></table>';
@@ -426,6 +450,30 @@ function pageNumbers(cur, total) {
 function gotoPage(n) {
   currentPage = n;
   renderTable();
+}
+
+// 修改股票标签并即时保存；失败时恢复原选项
+async function changeStockTag(code, select) {
+  const row = ROWS.find(r => r.ts_code === code);
+  if (!row) return;
+  const previous = select.dataset.value || '';
+  select.disabled = true;
+  try {
+    const resp = await fetch('/api/my_stocks/tag', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ts_code: code, tag: select.value})
+    });
+    const d = await resp.json();
+    if (!resp.ok || d.error) throw new Error(d.error || '标签保存失败');
+    row.tag = d.tag || '';
+    select.dataset.value = row.tag;
+    if (_filterTag !== null) renderTable();   // 标签变化后立即应用当前筛选
+  } catch (e) {
+    select.value = previous;
+    alert(e.message || '标签保存失败，请重试');
+  } finally {
+    select.disabled = false;
+  }
 }
 
 // ---- 排序：点击表头切换降序/升序 ----
@@ -484,8 +532,15 @@ function filteredRows() {
       const names = (r.strategy_name || '').split(',').map(s => s.trim());
       if (!names.includes(_filterStrategy)) return false;
     }
+    if (_filterTag !== null && (r.tag || '') !== _filterTag) return false;
     return true;
   });
+}
+
+function onTagFilterChange(value) {
+  _filterTag = value === '__all__' ? null : value;
+  currentPage = 1;
+  renderTable();
 }
 
 function onFilterChange() {
@@ -498,8 +553,11 @@ function onFilterChange() {
 function resetFilters() {
   _filterDate = '';
   _filterStrategy = '';
+  _filterTag = null;
   document.getElementById('filterDate').value = '';
   document.getElementById('filterStrategy').value = '';
+  const tagFilter = document.getElementById('tagFilter');
+  if (tagFilter) tagFilter.value = '__all__';
   currentPage = 1;
   renderTable();
 }

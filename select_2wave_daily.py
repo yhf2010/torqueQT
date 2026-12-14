@@ -141,7 +141,7 @@ def _filter_circ_mv(ctx):
 
 
 def _filter_wave_structure(ctx):
-    """近40日存在有效二浪结构（第一波≥8日、回调≥2日、MA30可覆盖回调段）。"""
+    """近40日存在有效二浪结构（第一波≥10日、回调≥5日、MA30可覆盖回调段）。"""
     return ctx['wave_ok']
 
 

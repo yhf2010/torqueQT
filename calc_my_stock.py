@@ -8,7 +8,8 @@
   1. 建表 my_stock_t（若不存在）；
   2. 查询指定账号下所有股票（置顶行优先）；
   3. 从 stock_daily_t 实时计算区间收益指标（最高价/最低价/最大涨幅/最大跌幅/至今涨幅）；
-  4. 置顶/取消置顶股票池中的股票（置顶行始终排在第一行）。
+  4. 置顶/取消置顶股票池中的股票（置顶行始终排在第一行）；
+  5. 设置/清空股票标签（短线波段、中线观察、长线慢买）。
 
 供 app.py 的 /api/my_stocks 接口调用，app.py 仅做请求转发与响应。
 """
@@ -29,6 +30,7 @@ CREATE_TABLE_SQL = """
       note VARCHAR(255) DEFAULT NULL COMMENT '备注',
       is_top TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否置顶：1置顶 0普通',
       top_time DATETIME DEFAULT NULL COMMENT '置顶时间（置顶行按此倒序）',
+      tag VARCHAR(20) NOT NULL DEFAULT '' COMMENT '股票标签：短线波段/中线观察/长线慢买，默认空',
       create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
       update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
       UNIQUE KEY uk_account_stock (account, ts_code)
@@ -52,9 +54,17 @@ ALTER_ADD_TOP_TIME_SQL = """
     ADD COLUMN top_time DATETIME DEFAULT NULL COMMENT '置顶时间（置顶行按此倒序）' AFTER is_top
 """
 
+ALTER_ADD_TAG_SQL = """
+    ALTER TABLE my_stock_t
+    ADD COLUMN tag VARCHAR(20) NOT NULL DEFAULT ''
+    COMMENT '股票标签：短线波段/中线观察/长线慢买，默认空' AFTER top_time
+"""
+
+VALID_STOCK_TAGS = ('短线波段', '中线观察', '长线慢买')
+
 SELECT_STOCKS_SQL = """
     SELECT account, ts_code, stock_name, selected_date, buy_price, strategy_name, note,
-           is_top, top_time
+           is_top, top_time, tag
     FROM my_stock_t WHERE account = %s
     ORDER BY is_top DESC, top_time DESC, selected_date DESC, ts_code
 """
@@ -98,7 +108,8 @@ def get_account_stocks(account):
     try:
         with conn.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
-            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL):
+            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL,
+                 ALTER_ADD_TAG_SQL):
                 try:
                     cursor.execute(sql)
                 except Exception:
@@ -129,6 +140,7 @@ def get_account_stocks(account):
                     'note': s.get('note'),
                     'is_top': int(s.get('is_top') or 0),
                     'top_time': str(s['top_time']) if s.get('top_time') else None,
+                    'tag': s.get('tag') or '',
                     'base_close': round(base_close, 2) if base_close else None,
                     'latest_close': round(closes[-1], 2) if closes else None,
                     'max_close': round(max(closes), 2) if closes else None,
@@ -173,7 +185,8 @@ def add_to_my_stocks(account, stocks):
     try:
         with conn.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
-            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL):
+            for sql in (ALTER_ADD_BUY_PRICE_SQL, ALTER_ADD_IS_TOP_SQL, ALTER_ADD_TOP_TIME_SQL,
+                 ALTER_ADD_TAG_SQL):
                 try:
                     cursor.execute(sql)
                 except Exception:
@@ -285,6 +298,52 @@ def set_top_stock(account, ts_code, pinned=True):
             conn.commit()
         return {'ok': True, 'ts_code': ts_code, 'pinned': bool(pinned),
                 'top_time': top_time}
+    except Exception as e:
+        return {'error': str(e)}
+    finally:
+        close_connection(conn)
+
+
+UPDATE_TAG_SQL = "UPDATE my_stock_t SET tag = %s WHERE account = %s AND ts_code = %s"
+
+
+def set_stock_tag(account, ts_code, tag=''):
+    """设置或清空股票池标签；标签仅允许短线波段、中线观察、长线慢买。
+
+    参数：
+      account: 账号
+      ts_code: 股票代码
+      tag: 标签名称，空字符串表示清空
+
+    返回：
+      {'ok': True, 'ts_code': ..., 'tag': ...} 或 {'error': '...'}
+    """
+    if not account:
+        return {'error': '账号不能为空'}
+    ts_code = (ts_code or '').strip()
+    tag = (tag or '').strip()
+    if not ts_code:
+        return {'error': '股票代码不能为空'}
+    if tag and tag not in VALID_STOCK_TAGS:
+        return {'error': '标签须为短线波段、中线观察、长线慢买或空'}
+
+    conn = get_mysql_connection()
+    if not conn:
+        return {'error': '数据库连接失败'}
+
+    try:
+        with conn.cursor() as cursor:
+            try:
+                cursor.execute(ALTER_ADD_TAG_SQL)
+            except Exception:
+                pass  # 列已存在，忽略
+            cursor.execute("SELECT 1 AS n FROM my_stock_t WHERE account=%s AND ts_code=%s LIMIT 1",
+                           (account, ts_code))
+            if not cursor.fetchone():
+                return {'error': '该股票不在股票池中'}
+            cursor.execute(UPDATE_TAG_SQL, (tag, account, ts_code))
+            conn.commit()
+        return {'ok': True, 'ts_code': ts_code, 'tag': tag}
     except Exception as e:
         return {'error': str(e)}
     finally:
