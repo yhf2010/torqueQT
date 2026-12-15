@@ -20,15 +20,29 @@
     python run_update_history.py --only update_stock_daily.py,update_etf_daily.py
     python run_update_history.py --skip update_stock_sharehold_top10.py
     python run_update_history.py --fail-fast             # 任一步失败立即停止（默认失败继续）
+    python run_update_history.py --retry-interval 180    # 单步失败每 3 分钟重试直至成功（默认）
+    python run_update_history.py --retry-interval 0      # 关闭重试，失败即跳过
     python run_update_history.py --dry-run               # 只打印执行计划
 """
 
 import argparse
+import os
 import subprocess
 import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
+
+# 跨平台：强制本进程与所有子脚本以 UTF-8 输出/写日志。
+# Windows 默认 locale 为 GBK，本脚本与各 update/select/report 子脚本都大量打印
+# emoji（✅❌📊🎉 等），一旦 stdout 被重定向到文件会抛 UnicodeEncodeError 中断回补。
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+os.environ.setdefault("PYTHONUTF8", "1")
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # 流被替换或不支持 reconfigure 时忽略
+        pass
 
 BASE_DIR = Path(__file__).resolve().parent
 LOG_ROOT = BASE_DIR / "backfill_logs"
@@ -215,6 +229,27 @@ def tail_file(path, lines=15):
         return ""
 
 
+def run_step_once(cmd, log_path, attempt, args, child_env):
+    """执行单次脚本，返回退出码（超时 -9，启动异常 -1）。
+
+    重试时追加写入同一日志文件，保留每次尝试的完整输出，便于定位间歇性失败。
+    """
+    try:
+        with open(log_path, "w" if attempt == 1 else "a", encoding="utf-8") as f:
+            f.write(f"# 命令: {' '.join(cmd)}（第 {attempt} 次执行）\n\n")
+            f.flush()
+            proc = subprocess.run(cmd, cwd=str(BASE_DIR), stdout=f,
+                                  stderr=subprocess.STDOUT,
+                                  timeout=args.timeout or None, env=child_env)
+            return proc.returncode
+    except subprocess.TimeoutExpired:
+        print(f"    ⏱ 超时（>{args.timeout}s），日志: {log_path}")
+        return -9
+    except Exception as e:  # noqa: BLE001
+        print(f"    ❌ 启动失败: {e}")
+        return -1
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="一键回补历史数据：按时间范围分组调用各 update/select/report 脚本")
@@ -233,9 +268,11 @@ def main():
     parser.add_argument("--only", help="只执行指定脚本，逗号分隔（支持文件名/去后缀名）")
     parser.add_argument("--skip", help="跳过指定脚本，逗号分隔")
     parser.add_argument("--fail-fast", action="store_true",
-                        help="任一步失败立即停止（默认失败继续）")
+                        help="任一步失败立即停止（默认失败后按 --retry-interval 重试）")
     parser.add_argument("--timeout", type=int, default=0,
                         help="单步超时秒数（0=不限制）")
+    parser.add_argument("--retry-interval", type=int, default=180,
+                        help="单步失败后的重试间隔秒数（默认 180；0=不重试）")
     parser.add_argument("--python", default=sys.executable,
                         help="执行脚本所用 Python 解释器（默认当前解释器）")
     parser.add_argument("--dry-run", action="store_true", help="只打印执行计划")
@@ -298,27 +335,37 @@ def main():
             results.append((i, step, "SKIP", 0.0, log_path))
             continue
 
-        t0 = time.time()
-        code = 0
-        try:
-            with open(log_path, "w", encoding="utf-8") as f:
-                f.write(f"# 命令: {' '.join(cmd)}\n\n")
-                f.flush()
-                proc = subprocess.run(
-                    cmd, cwd=str(BASE_DIR), stdout=f, stderr=subprocess.STDOUT,
-                    timeout=args.timeout or None)
-                code = proc.returncode
-        except subprocess.TimeoutExpired:
-            code = -9
-            print(f"    ⏱ 超时（>{args.timeout}s），日志: {log_path}")
-        except Exception as e:  # noqa: BLE001
-            code = -1
-            print(f"    ❌ 启动失败: {e}")
+        # 显式把 UTF-8 传给子脚本：其 stdout 已重定向到日志文件，Windows 下若不指定
+        # 会按 GBK 编码，子脚本打印 emoji 时直接崩溃（日志里只剩 traceback）。
+        child_env = dict(os.environ)
+        child_env["PYTHONIOENCODING"] = "utf-8"
+        child_env["PYTHONUTF8"] = "1"
 
-        elapsed = time.time() - t0
+        # 单步失败重试：默认每 --retry-interval 秒（180s）重试直至成功；
+        # --fail-fast 或 --retry-interval 0 时失败即停止本步重试。
+        step_started = time.time()
+        attempt = 0
+        while True:
+            attempt += 1
+            code = run_step_once(cmd, log_path, attempt, args, child_env)
+            if code == 0:
+                break
+            if args.fail_fast or args.retry_interval <= 0:
+                break
+            tail = tail_file(log_path)
+            if tail:
+                print("    ---- 日志尾部 ----")
+                for line in tail.splitlines():
+                    print(f"    {line}")
+            print(f"    ↩ 第 {attempt} 次失败（exit={code}），"
+                  f"{args.retry_interval} 秒后重试 ...")
+            time.sleep(args.retry_interval)
+
+        elapsed = time.time() - step_started
         if code == 0:
             status = "OK"
-            print(f"    ✅ 完成，耗时 {elapsed:.1f}s")
+            print(f"    ✅ 完成，耗时 {elapsed:.1f}s"
+                  + (f"（共尝试 {attempt} 次）" if attempt > 1 else ""))
         else:
             status = "FAIL"
             print(f"    ❌ 失败（exit={code}），耗时 {elapsed:.1f}s，日志: {log_path}")

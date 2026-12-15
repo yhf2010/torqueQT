@@ -1,0 +1,6 @@
+# 统一换行符，保证跨平台协作与 Windows 检出可正常运行。
+# .sh 若被检出为 CRLF，Git Bash 会报 `$'\r': command not found` 导致定时任务失败。
+*.sh   text eol=lf
+*.py   text eol=lf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf

@@ -3,13 +3,18 @@
 
 import os
 import sys
+import matplotlib
+# 无界面后端：脚本只输出 PNG；Windows 服务会话 / macOS launchd 后台运行时，
+# 默认 GUI 后端（TkAgg/MacOSX）可能因无窗口系统而报错
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 
-plt.rcParams['font.sans-serif'] = ['Arial Unicode MS', 'SimHei', 'STHeiti']
+plt.rcParams['font.sans-serif'] = ['PingFang SC', 'Microsoft YaHei', 'SimHei',
+                                   'Arial Unicode MS', 'Heiti SC', 'STHeiti']
 plt.rcParams['axes.unicode_minus'] = False
 
 def read_stock_data(ts_code, limit=100):

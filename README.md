@@ -192,6 +192,80 @@ python app.py
 
 > 建议 Windows 仅用于开发/单机试用；长期稳定运行优先使用 Linux 服务器。
 
+## 3. macOS（macOS 11+，Intel / Apple Silicon）
+
+macOS 支持 Homebrew + launchd 一键部署。**不要用 `sudo` 运行**：Homebrew 与 launchd 都需要以登录用户身份执行（需要密码时脚本内部会提示）。
+
+### 3.1 一键部署
+
+```bash
+# 在项目根目录执行
+bash mac_deploy.sh
+
+# 可选：指定 PyPI 镜像
+PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash mac_deploy.sh
+
+# 可选：跳过部署时的历史数据回补（默认回补 200 天）
+BACKFILL_DAYS=0 bash mac_deploy.sh
+
+# 可选：自定义部署目录 / 每日执行时间
+INSTALL_DIR=$HOME/quant DAILY_TIME=17:30 bash mac_deploy.sh
+```
+
+脚本可重复执行（幂等）。可在 [mac_deploy.sh](mac_deploy.sh) 顶部「配置区」修改：部署目录 `INSTALL_DIR`（默认 `$HOME/myFirstQT`）、`APP_HOST=127.0.0.1`、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
+
+脚本共 8 步：
+
+1. **检查环境依赖**：校验 macOS 与非 root；自动定位/安装 Homebrew、Python 3.8+、MySQL（`brew install`）。
+2. **拷贝项目文件**：项目拷贝到 `INSTALL_DIR`（排除 `.venv`、各类日志目录与 `.git`，避免覆盖历史数据），并创建 `cron_logs/`、`manual_logs/`、`logs/`、`backfill_logs/`。
+3. **虚拟环境与依赖**：创建 `.venv` 并安装 [requirements.txt](requirements.txt)，校验核心依赖（OCR 依赖 `rapidocr-onnxruntime` 失败仅告警）。
+4. **配置 MySQL**：`brew services start mysql`，等待就绪后设置 root 密码并创建 `stock_daily_db`（`utf8mb4`）。
+5. **同步表结构与初始化数据**：幂等同步 DDL（缺表建表、缺列补列），初始化 `user_login_t`（默认账号 `luckboy/luckboy123`）与 `stock_info_t`。
+6. **回补历史数据**：`run_update_history.py --days 200`（较耗时，可 `tail -f backfill_logs/*/*.log` 观察）。
+7. **配置每日定时任务**：写入 `~/Library/LaunchAgents/com.luckboy.dailystocktasks.plist`（工作日 `DAILY_TIME` 执行 [run_daily_stock_tasks.sh](run_daily_stock_tasks.sh)），并通过 `launchctl bootstrap` 加载（旧系统回退 `launchctl load -w`）。
+8. **配置应用开机自启**：写入 `~/Library/LaunchAgents/com.luckboy.myfirstqt.app.plist`（`RunAtLoad` + `KeepAlive`），启动后轮询 `/login` 做健康检查。
+
+> 定时任务的 Label 与路径和 [module_cron_schedule.py](module_cron_schedule.py) 保持一致，因此「任务与数据监控」页可直接读取/修改执行时间（会写回上面的 plist 并重载 launchd）。
+
+部署完成后访问：`http://127.0.0.1:5000/login`，默认账号 `luckboy / luckboy123`。
+
+常用命令：
+
+```bash
+launchctl list | grep com.luckboy                                   # 查看任务
+launchctl kickstart -k gui/$(id -u)/com.luckboy.myfirstqt.app       # 启动/重启应用
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.luckboy.myfirstqt.app.plist   # 停止应用
+tail -f ~/myFirstQT/logs/app.log                                    # 应用日志
+bash ~/myFirstQT/run_daily_stock_tasks.sh                           # 手动跑一次例行任务
+launchctl kickstart -k gui/$(id -u)/com.luckboy.dailystocktasks     # 立即触发定时任务
+```
+
+### 3.2 手动部署（与脚本等价的备选方案）
+
+```bash
+# 1) 依赖
+brew install python mysql
+brew services start mysql
+
+# 2) 虚拟环境与依赖
+cd ~/myFirstQT
+python3 -m venv .venv
+.venv/bin/python3 -m pip install -U pip
+.venv/bin/python3 -m pip install -r requirements.txt
+
+# 3) 建库（root 密码需与 module_mysql_connection.py 一致）
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS stock_daily_db DEFAULT CHARACTER SET utf8mb4;"
+mysql -uroot -p stock_daily_db < init_stock_daily_db/stock_daily_db_ddl.sql
+
+# 4) 回补历史数据
+PYTHONIOENCODING=utf-8 .venv/bin/python3 run_update_history.py --days 200
+
+# 5) 启动应用（长期运行建议用 launchd plist，参考一键部署脚本第 8 步）
+PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/bin/python3 app.py
+```
+
+不配置定时任务时，也可在页面「手动任务」中按需执行各步骤，「任务与数据监控」页可查看执行状态与日志。
+
 ---
 
 # 第二部分 平台功能介绍
@@ -269,7 +343,7 @@ python app.py
 ## 6. 数据与运维
 
 - **任务与数据监控**：每日任务 34 个步骤的执行状态、耗时、成功/失败、明细日志（`cron_logs/`）与数据表最新日期检查
-- **历史数据初始化**：按日期区间回补行情、财务、资金、龙虎榜、期货持仓等历史数据，可单步重跑
+- **历史数据初始化**：按日期区间回补行情、财务、资金、龙虎榜、期货持仓等历史数据，可单步重跑；单步失败默认每 3 分钟自动重试直至成功（`run_update_history.py --retry-interval 180`，传 `0` 可关闭重试，`--fail-fast` 则失败即停）
 - **数据完整性监控**：检查各表最新交易日、缺口与异常，及时发现抓取失败
 - **登录鉴权**：`user_login_t` 账号密码（SHA-256）登录，接口统一校验会话
 - **关于我们**：平台说明与免责声明

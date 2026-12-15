@@ -16,6 +16,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import traceback
 
@@ -151,7 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         print(rp.render_console(rep))
 
     os.makedirs(args.out, exist_ok=True)
-    stem = f"{code}_{name}_{dt.datetime.now():%Y%m%d_%H%M}"
+    # 跨平台：Windows 文件名禁止 \ / : * ? " < > |，A股 *ST 名称含 *，
+    # 直接落盘会 OSError；这里统一剔除非文件名安全字符（macOS 行为不变）。
+    safe_name = re.sub(r'[\\/:*?"<>|]', "", str(name or "")).strip() or code
+    stem = f"{code}_{safe_name}_{dt.datetime.now():%Y%m%d_%H%M}"
     written = []
     if not args.no_md:
         path = os.path.join(args.out, f"{stem}.md")

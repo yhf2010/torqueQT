@@ -374,6 +374,8 @@ DAILY_BAT="${INSTALL_DIR}/run_daily_stock_tasks.bat"
 {
     printf '@echo off\r\n'
     printf 'cd /d "%s"\r\n' "${INSTALL_WIN}"
+    printf 'set PYTHONIOENCODING=utf-8\r\n'
+    printf 'set PYTHONUTF8=1\r\n'
     printf '"%s" -lc "bash ./run_daily_stock_tasks.sh"\r\n' "${BASH_WIN}"
 } > "${DAILY_BAT}"
 

@@ -22,6 +22,12 @@ DATE=$(date +%Y%m%d_%H%M%S)
 # 失败重试间隔：默认300秒（5分钟），可通过环境变量覆盖
 RETRY_INTERVAL_SECONDS="${RETRY_INTERVAL_SECONDS:-300}"
 
+# 跨平台：强制所有 Python 子进程以 UTF-8 输出。
+# Windows 默认 stdout 编码为 GBK，各脚本日志里的中文/emoji（✅❌📊 等）会触发
+# UnicodeEncodeError 直接中断任务；写日志文件也与 app.py 的 utf-8 回读保持一致。
+export PYTHONIOENCODING=utf-8
+export PYTHONUTF8=1
+
 rm -rf "${LOG_DIR}"
 mkdir -p "${LOG_DIR}"
 

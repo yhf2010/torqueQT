@@ -76,8 +76,12 @@ def _bash_path():
               r'C:\Program Files (x86)\Git\bin\bash.exe'):
         if os.path.exists(p):
             return p
-    # Git 已加入系统 PATH（或 WSL 提供）时，退回到 PATH 查找
-    return shutil.which('bash')
+    # Git 已加入系统 PATH 时退回到 PATH 查找；需排除 WSL 的
+    # C:\Windows\System32\bash.exe（它不识别 /c/xxx 路径，跑不了本项目脚本）
+    found = shutil.which('bash')
+    if found and 'system32' in found.replace('/', '\\').lower():
+        return None
+    return found
 
 
 def _bash_script_arg(path):
@@ -96,6 +100,8 @@ def _lock_fd(fd, unlock=False):
     import msvcrt
     os.lseek(fd, 0, os.SEEK_SET)
     msvcrt.locking(fd, msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+    # msvcrt.locking 成功后文件指针会前移到 1，复位到 0，避免后续写入出现前导 NUL 字节
+    os.lseek(fd, 0, os.SEEK_SET)
 
 # 系统 Python 多为 PEP 668 外部管理环境，无法直接 pip 安装 flask；
 # 若当前解释器缺少 flask，则自动切换到项目 venv 的 python 重新执行本脚本。

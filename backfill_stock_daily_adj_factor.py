@@ -34,6 +34,16 @@ import tushare as ts
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 
+# 跨平台：强制本进程以 UTF-8 输出。Windows 下 stdout 重定向到文件时默认按 GBK 编码，
+# 本脚本进度日志中的 emoji（✅❌📊 等）会触发 UnicodeEncodeError 导致回填中断。
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+os.environ.setdefault("PYTHONUTF8", "1")
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # 流被替换或不支持 reconfigure 时忽略
+        pass
+
 TOKEN = '228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3'
 pro = ts.pro_api(TOKEN)
 
