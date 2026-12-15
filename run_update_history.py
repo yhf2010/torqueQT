@@ -128,8 +128,6 @@ def build_steps():
              lambda c: [], bucket=None),
         Step("select_bottom_bounce.py", "底部反弹选股策略",
              lambda c: [], bucket=None),
-        Step("select_high_exchange.py", "高换手率选股策略",
-             lambda c: [], bucket=None),
         Step("select_ma30_xielv.py", "30日均线斜率选股策略",
              lambda c: [], bucket=None),
     ]

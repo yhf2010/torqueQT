@@ -61,13 +61,6 @@ STRATEGY_REGISTRY = {
         'type': 'list',
         'label': '2浪日线选股',
     },
-    '高换手率选股': {
-        'module': 'select_high_exchange',
-        'analyze': 'analyze_stocks',
-        'min_lookback': 60,
-        'type': 'list',
-        'label': '高换手率选股',
-    },
     'V形反转选股': {
         'module': 'select_v_reverse',
         'analyze': 'analyze_stocks',
