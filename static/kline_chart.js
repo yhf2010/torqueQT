@@ -1582,7 +1582,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     const v1 = slopeValue(l.line_type, i1, 'start');
     const v2 = slopeValue(l.line_type, i2, 'end');
     if (v1 == null || v2 == null) return null;
-    const color = isPreview ? '#38bdf8' : '#f59e0b';
+    const color = isPreview ? '#c084fc' : '#9333ea';
     return {
       id: 'slope-seg-' + (isPreview ? 'preview' : idx),
       name: SLOPE_SEG_NAME, type: 'line',
@@ -1617,8 +1617,8 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     const lx = p1[0] + (r + 14) * Math.cos(angRad / 2);
     const ly = p1[1] - (r + 14) * Math.sin(angRad / 2);
     const isPreview = !!(params.data && params.data.isPreview);
-    const mainColor = isPreview ? '#38bdf8' : '#f59e0b';
-    const accColor = isPreview ? '#7dd3fc' : '#f5c542';
+    const mainColor = isPreview ? '#c084fc' : '#9333ea';
+    const accColor = isPreview ? '#e9d5ff' : '#d8b4fe';
     return {
       type: 'group',
       children: [
@@ -1645,6 +1645,17 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
                    fontSize: 10, textAlign: 'center', textVerticalAlign: 'bottom' } }
       ]
     };
+  }
+  // 【测斜率】按钮状态：图中存在斜率线时黄框高亮，全部删除后还原
+  function syncSlopeButtonState() {
+    const dom = chart.getDom && chart.getDom();
+    if (!dom || !dom.closest) return;
+    const scope = dom.closest('.kline-modal') || document;
+    const active = slopeLines.length > 0;
+    scope.querySelectorAll('[data-slope-tool], #slopeToolBtn').forEach(function (b) {
+      b.style.borderColor = active ? '#eab308' : '';
+      b.style.color = active ? '#eab308' : '';
+    });
   }
   // 角度图层显隐：按当前选择的均线与起止日期，在对应K线位置绘制角度示意（不落库）
   chart.__showSlopeAngle = function (type, sd, ed) {
@@ -1687,6 +1698,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     const ai = series.findIndex(function (s) { return s && s.id === 'slope-lines'; });
     if (ai >= 0) series[ai] = angleSeries; else series.push(angleSeries);
     chart.setOption({ series: series }, { replaceMerge: ['series'] });
+    syncSlopeButtonState();
   }
   function saveSlopeLines() {
     const ctx = chart.__slopeCtx;
@@ -1935,7 +1947,7 @@ function openSlopeEditor(opts) {
     '<input type="date" class="ksl-end" value="' + last + '" min="' + first + '" max="' + last + '">' +
     '</div>' +
     '<div class="ksl-actions"><button type="button" class="ksl-ok">确定</button>' +
-    '<span class="ksl-tip">蓝虚线＝当前测量，确定后橙色实线；再点【测斜率】隐藏</span></div>' +
+    '<span class="ksl-tip">紫虚线＝当前测量，确定后紫色实线；再点【测斜率】隐藏</span></div>' +
     '<div class="ksl-list"></div>';
   host.appendChild(card);
 
@@ -1994,7 +2006,7 @@ function openSlopeEditor(opts) {
                                     slope: res.slope });
     if (ok === false) { alert('斜率线保存失败，请检查所选区间'); return; }
     refreshList();
-    // 已保存为正式斜率线（橙色），移除蓝色预览，避免重复绘制
+    // 已保存为正式斜率线（紫色实线），移除紫色虚线预览，避免重复绘制
     if (chart.__hideSlopeAngle) chart.__hideSlopeAngle();
   });
   chart.__onSlopeChange = refreshList;
