@@ -4339,8 +4339,15 @@ def api_kline():
     # 一只股票通常归属多个板块，取前 10 个（至少 5 个，数据不足时返回实际数量）
     ind_rows = query_db(
         "SELECT board_name FROM stock_dfcf_industry_t WHERE ts_code = %s "
-        "ORDER BY id LIMIT 10", (code,))
-    industries = [r['board_name'] for r in ind_rows] if ind_rows else []
+        "ORDER BY id LIMIT 20", (code,))
+    # 展示层去掉申万层级后缀（Ⅱ/Ⅲ），同前缀只保留一次（不区分二级/三级）
+    industries = []
+    for r in ind_rows or []:
+        nm = re.sub(r'[ⅡⅢ]$', '', (r.get('board_name') or '').strip())
+        if nm and nm not in industries:
+            industries.append(nm)
+        if len(industries) >= 10:
+            break
     industry = industries[0] if industries else None
     # 十大股东/十大流通股东中是否有社保基金持股（用于 K 线行业标签栏）
     holder_tags = []
@@ -5924,6 +5931,7 @@ def api_kline_range():
 MONITOR_RULE_TYPES = {
     'break_resistance': '放量突破压力位预警',
     'break_support': '放量跌破支撑位预警',
+    'volume_surge': '放量大阳预警',
     'pct_change': '涨跌幅异动预警',
     'price_break': '放量突破固定价格预警',
     'shrink_to_support': '股价缩量到达支撑位预警',
@@ -5957,6 +5965,12 @@ def _monitor_build_rule(rule_type, raw_params):
         verb = '突破' if rule_type == 'break_resistance' else '跌破'
         pct_word = '涨幅' if rule_type == 'break_resistance' else '跌幅'
         content = f'放量{verb}{name}：成交量≥前{n}日均量的{m:g}倍 或 {pct_word}超{pct:g}%'
+        return {'n': n, 'm': m, 'pct': pct}, content
+    if rule_type == 'volume_surge':
+        n = _monitor_pos_number(raw_params, 'n', '成交额统计天数', integer=True)
+        m = _monitor_pos_number(raw_params, 'm', '成交额放大倍数')
+        pct = _monitor_pos_number(raw_params, 'pct', '涨幅条件')
+        content = f'放量大阳：成交额>前{n}日均额的{m:g}倍 且 涨幅>{pct:g}%'
         return {'n': n, 'm': m, 'pct': pct}, content
     if rule_type == 'pct_change':
         up = _monitor_pos_number(raw_params, 'up', '上涨幅度')

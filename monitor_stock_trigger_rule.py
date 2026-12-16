@@ -8,6 +8,7 @@
 规则类型（rule_type）：
   - break_resistance：放量突破压力位（收盘价上穿压力位 且（成交量≥前N日均量的M倍 或 涨幅≥X%））
   - break_support   ：放量跌破支撑位（收盘价下穿支撑位 且（成交量≥前N日均量的M倍 或 跌幅≥X%））
+  - volume_surge    ：放量大阳（成交额>前N日均额的M倍 且 涨幅>X%）
   - pct_change      ：涨跌幅异动（涨幅≥N% 或 跌幅≥M%）
   - price_break     ：放量突破固定价格（收盘价>设定价格 且 涨幅>设定涨幅）
   - shrink_to_support：缩量到达支撑位（收盘价<支撑位×(1+X%)，仅设上限不限制下限；且 成交量<前N日均量的M倍）
@@ -27,6 +28,7 @@ from module_mysql_connection import get_mysql_connection, close_connection
 RULE_TYPE_NAMES = {
     'break_resistance': '放量突破压力位',
     'break_support': '放量跌破支撑位',
+    'volume_surge': '放量大阳',
     'pct_change': '涨跌幅异动',
     'price_break': '放量突破固定价格',
     'shrink_to_support': '股价缩量到达支撑位',
@@ -91,7 +93,7 @@ def load_recent_rows(cur, ts_code, trade_date, limit):
     个股读 stock_daily_t；指数（如 000985.CSI）在个股表中无数据时回退 index_daily_t。
     index_daily_t 的价格/涨跌幅为 DECIMAL，统一转 float 后再参与计算。
     """
-    sql = ("SELECT trade_date, close, pre_close, pct_chg, vol "
+    sql = ("SELECT trade_date, close, pre_close, pct_chg, vol, amount "
            "FROM %s WHERE ts_code = %%s AND trade_date <= %%s "
            "ORDER BY trade_date DESC LIMIT %%s")
 
@@ -108,6 +110,7 @@ def load_recent_rows(cur, ts_code, trade_date, limit):
             'pre_close': _num(r.get('pre_close')),
             'pct_chg': _num(r.get('pct_chg')),
             'vol': _num(r.get('vol')),
+            'amount': _num(r.get('amount')),
         } for r in rows]
 
     cur.execute(sql % 'stock_daily_t', (ts_code, trade_date, limit))
@@ -128,6 +131,7 @@ def evaluate_rule(rule, rows, resistance, support, trade_date):
     close = latest.get('close')
     pct = latest.get('pct_chg')
     vol = latest.get('vol')
+    amt = latest.get('amount')
     if close is None:
         return False, ''
     prev_close = latest.get('pre_close')
@@ -180,6 +184,25 @@ def evaluate_rule(rule, rows, resistance, support, trade_date):
             return False, ''
         level = min(crossed)
         return True, f'收盘{close:.2f}跌破支撑位{level:.2f}，{cond_txt}'
+
+    if rule_type == 'volume_surge':
+        n = int(params.get('n') or 0)
+        m = float(params.get('m') or 0)
+        pct_th = float(params.get('pct') or 0)
+        if n <= 0 or m <= 0 or pct_th <= 0 or amt is None or pct is None:
+            return False, ''
+        if len(rows) <= n:
+            return False, ''
+        hist = [r.get('amount') for r in rows[1:1 + n] if r.get('amount') is not None]
+        if len(hist) < n:
+            return False, ''
+        avg_amt = sum(hist) / n
+        if avg_amt <= 0 or amt <= avg_amt * m:
+            return False, ''
+        if pct <= pct_th:
+            return False, ''
+        return True, (f'成交额{amt / avg_amt:.2f}倍>前{n}日均额的{m:g}倍，'
+                      f'涨幅{pct:.2f}%>{pct_th:g}%')
 
     if rule_type == 'pct_change':
         if pct is None:
@@ -285,7 +308,8 @@ def main():
                 except (TypeError, ValueError):
                     params = {}
                 limit = max(int(params.get('n') or 0), 0) + 1 if rule.get('rule_type') in (
-                    'break_resistance', 'break_support', 'shrink_to_support') else 1
+                    'break_resistance', 'break_support', 'shrink_to_support',
+                    'volume_surge') else 1
                 rows = load_recent_rows(cur, rule['ts_code'], target, max(limit, 2))
                 resistance, support = load_latest_levels(cur, rule['ts_code'])
                 hit, detail = evaluate_rule(rule, rows, resistance, support, target)

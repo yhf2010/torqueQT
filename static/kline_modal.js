@@ -322,8 +322,11 @@
     if (bollBtnEl) bollBtnEl.classList.remove('active');   // 新图表默认不显示BOLL
     var stgBtnEl = q('[data-strategy-toggle]');
     // 新图表按全局开关状态初始化【策略命中】按钮（默认为显示）
-    if (stgBtnEl) stgBtnEl.classList.toggle('active',
-      !!(window.KlineChart && KlineChart.isStrategyOn && KlineChart.isStrategyOn()));
+    if (stgBtnEl) {
+      var stgOn = !!(window.KlineChart && KlineChart.isStrategyOn && KlineChart.isStrategyOn());
+      stgBtnEl.classList.toggle('active', stgOn);
+      applyStrategyBtnState(stgBtnEl, stgOn);
+    }
     // 新图表默认不展示中枢（实时计算，不记忆状态）
     var zsBtnEl = q('[data-zhongshu-toggle]');
     if (zsBtnEl) zsBtnEl.classList.remove('active');
@@ -677,6 +680,12 @@
     };
     document.head.appendChild(s);
   }
+  // 【策略命中】按钮态：正在展示命中策略时黄框高亮，取消展示后还原
+  function applyStrategyBtnState(btn, on) {
+    if (!btn) return;
+    btn.style.borderColor = on ? '#eab308' : '';
+    btn.style.color = on ? '#eab308' : '';
+  }
   // 刷新【+监控】按钮：该股票存在生效中的监控规则时，按钮显示黄色边框
   function refreshMonitorBtn() {
     var btn = document.getElementById('monitorAlertBtn');
@@ -729,6 +738,7 @@
         if (stc && stc.__setStrategyMarks) {
           stc.__setStrategyMarks(!stc.__strategyOn);
           stgBtn.classList.toggle('active', !!stc.__strategyOn);
+          applyStrategyBtnState(stgBtn, !!stc.__strategyOn);
         }
         return;
       }

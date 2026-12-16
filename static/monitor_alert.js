@@ -10,6 +10,7 @@
   var RULE_TYPES = [
     { v: 'break_resistance', t: '放量突破压力位预警' },
     { v: 'break_support', t: '放量跌破支撑位预警' },
+    { v: 'volume_surge', t: '放量大阳预警' },
     { v: 'pct_change', t: '涨跌幅异动预警' },
     { v: 'price_break', t: '放量突破固定价格预警' },
     { v: 'shrink_to_support', t: '股价缩量到达支撑位预警' },
@@ -146,6 +147,11 @@
         esc(p.m != null ? p.m : 2) + '"> 倍<br>或者 ' + pctLabel +
         '超过 <input id="monPct" type="number" min="0.1" step="0.1" value="' +
         esc(p.pct != null ? p.pct : 5) + '"> %';
+    } else if (type === 'volume_surge') {
+      paramsBox.innerHTML = '成交额大于前 <input id="monN" type="number" min="1" step="1" value="' +
+        esc(p.n != null ? p.n : 5) + '"> 个交易日平均成交额的 <input id="monM" type="number" min="0.1" step="0.1" value="' +
+        esc(p.m != null ? p.m : 2) + '"> 倍<br>且 涨幅大于 <input id="monPct" type="number" min="0.1" step="0.1" value="' +
+        esc(p.pct != null ? p.pct : 5) + '"> %';
     } else if (type === 'pct_change') {
       paramsBox.innerHTML = '涨幅超过 <input id="monUp" type="number" min="0.1" step="0.1" value="' +
         esc(p.up != null ? p.up : 5) + '"> % ，跌幅超过 <input id="monDown" type="number" min="0.1" step="0.1" value="' +
@@ -176,6 +182,9 @@
     }
     if (type === 'pct_change') {
       return { up: val('monUp'), down: val('monDown') };
+    }
+    if (type === 'volume_surge') {
+      return { n: val('monN'), m: val('monM'), pct: val('monPct') };
     }
     if (type === 'shrink_to_support') {
       return { pct: val('monPct'), n: val('monN'), m: val('monM') };

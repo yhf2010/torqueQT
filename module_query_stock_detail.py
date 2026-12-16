@@ -22,9 +22,20 @@
   - stock_info_t           stock_name（注意与 stock_daily_t 排序规则不同，JOIN 需 COLLATE）
 """
 
+import re
 from decimal import Decimal
 
 from module_mysql_connection import get_mysql_connection, close_connection
+
+
+def _merge_industries(s):
+    """去掉行业名的申万层级后缀（Ⅱ/Ⅲ）并按前缀去重，保持原顺序。"""
+    names = []
+    for x in (s or '').split(','):
+        nm = re.sub(r'[ⅡⅢ]$', '', x.strip())
+        if nm and nm not in names:
+            names.append(nm)
+    return ','.join(names)
 
 
 def _to_float(v):
@@ -218,7 +229,7 @@ def get_stock_list(trade_date):
             'total_mv':             _to_float(r.get('total_mv')),      # 万元
             'circ_mv':              _to_float(r.get('circ_mv')),       # 万元
             'dv_ttm':               _to_float(r.get('dv_ttm')),
-            'industries':           r.get('industries') or '',          # 逗号分隔的行业名
+            'industries':           _merge_industries(r.get('industries')),  # 逗号分隔的行业名（已去Ⅱ/Ⅲ后缀并去重）
         } for r in rows]
     except Exception as e:
         print(f"❌ get_stock_list 查询失败: {e}")

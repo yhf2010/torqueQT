@@ -3,6 +3,7 @@
 
 import pandas as pd
 import os
+import re
 import numpy as np
 from module_mysql_connection import get_mysql_connection, close_connection
 
@@ -217,6 +218,11 @@ def process_stock_data(df: pd.DataFrame) -> pd.DataFrame:
     
     # 重命名列
     df = df.rename(columns=field_mapping)
+
+    # 行业分类去掉申万层级后缀（Ⅱ/Ⅲ），与库内合并口径保持一致
+    if 'industry' in df.columns:
+        df['industry'] = df['industry'].apply(
+            lambda v: re.sub(r'[ⅡⅢ]$', '', str(v).strip()) if pd.notna(v) else v)
     
     # 确保必要字段存在
     if 'ts_code' not in df.columns or 'stock_name' not in df.columns:
