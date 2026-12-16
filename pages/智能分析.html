@@ -48,7 +48,8 @@
   #mainBar .seg select,
   #mainBar .seg input[type="text"] { flex: 1 1 0; width: auto; min-width: 0; max-width: none; }
   #mainBar .seg input[type="file"] { flex: 0 1 auto; width: 190px; min-width: 96px; max-width: 190px; }
-  #mainBar #btnManage { flex: 1 1 auto; }
+  /* 管理报告按钮：宽度为原整段的一半，并靠右对齐 */
+  #mainBar #btnManage { flex: 0 0 auto; width: 50%; margin-left: auto; }
   #msg { font-size: 13px; color: #d93025; padding: 0 4px 8px; }
   #msg:empty { display: none; }
   #msg.ok { color: #0f9d58; }
