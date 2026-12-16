@@ -5068,7 +5068,7 @@ def api_industry_heat_high_mark():
                                 'error': '交易日数据不足 11 天'})
             latest, base = dates[0], dates[-1]
             cur.execute(
-                "SELECT l.ts_code, s.stock_name, l.close, "
+                "SELECT l.ts_code, s.stock_name, s.industry, l.close, "
                 "       (l.close * l.qfq_adj_factor) / "
                 "       (b.close * b.qfq_adj_factor) - 1 AS ret "
                 "FROM stock_daily_t l "
@@ -5095,6 +5095,7 @@ def api_industry_heat_high_mark():
             rows.append({
                 'ts_code': r['ts_code'],
                 'stock_name': r['stock_name'] or '',
+                'industry': r['industry'] or '',
                 'close': float(r['close']) if r['close'] is not None else None,
                 'ret_pct': round(ret, 2),
             })

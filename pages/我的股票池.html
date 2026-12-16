@@ -710,7 +710,7 @@ async function removeStocks() {
   }).catch(e => alert('移除失败: ' + e));
 }
 
-// ---- 下载CSV：导出当前账号股票池全部记录（不受分页限制）----
+// ---- 下载CSV：只导出当前「标签」筛选选中的股票（全部标签时导出整个股票池）----
 function csvCell(v) {
   if (v === null || v === undefined) return '';
   const s = String(v);
@@ -723,12 +723,18 @@ function fmtDateCsv(v) {
 }
 
 function downloadCsv(btn) {
-  if (!ROWS.length) { alert('股票池为空，没有可下载的数据'); return; }
+  // 仅按标签筛选：未选择标签（全部标签）时导出整个股票池
+  const rows = _filterTag === null ? ROWS : ROWS.filter(r => (r.tag || '') === _filterTag);
+  if (!rows.length) {
+    alert(_filterTag === null ? '股票池为空，没有可下载的数据'
+                              : '当前标签下没有可下载的股票');
+    return;
+  }
   btn.disabled = true;
   try {
     const header = ['股票代码', '股票名称', '入选日期', '入选价', '至今收盘', '区间最高', '区间最低',
                     '区间最大涨幅(%)', '区间最大跌幅(%)', '至今涨幅(%)', '入选策略'];
-    const lines = ROWS.map(r => [
+    const lines = rows.map(r => [
       r.ts_code, r.stock_name || '', fmtDateCsv(r.selected_date),
       r.buy_price, r.latest_close, r.max_close, r.min_close,
       r.max_gain, r.max_drop, r.gain_to_date, r.strategy_name || ''
