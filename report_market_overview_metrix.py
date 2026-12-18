@@ -16,7 +16,7 @@
   【B 资金面 】B1 换手率中位数 / B2 成交额÷总市值 / B3 全市场成交额 /
               B4 融资余额 / B5 融资÷流通市值 / B6 融券余额 / B7 融券÷流通市值
   【C 估值  】C1 上证主板PE / C2 深证主板PE(自算) / C3 创业板PE(自算) / C4 科创板PE
-  补充统计：5类核心宽基ETF（上证50/沪深300/中证500/科创50/创业板）单只成交额≥10亿按类加总
+  补充统计：7类核心宽基ETF（上证50/沪深300/中证500/中证1000/中证2000/科创50/创业板）按类加总当日成交额
 
 用法：
   .venv/bin/python report_market_overview_metrix.py
@@ -55,15 +55,17 @@ INDEX_OVERVIEW_CODES = [
     ('000985.CSI', '中证全指'),
 ]
 
-# 5类核心宽基ETF（按 etf_basic_t.index_code 跟踪指数精确匹配，排除策略/增强指数）
+# 7类核心宽基ETF：(类别主指数, 类别名, 纳入统计的全部跟踪指数)
+# 同一指数系列合并统计：中证500含中证A500，科创50含科创100，创业板含创业板50
 ETF_INDEX_CATEGORIES = [
-    ('000016.SH', '上证50ETF'),
-    ('000300.SH', '沪深300ETF'),
-    ('000905.SH', '中证500ETF'),
-    ('000688.SH', '科创50ETF'),
-    ('399006.SZ', '创业板ETF'),
+    ('000016.SH', '上证50ETF', ['000016.SH']),
+    ('000300.SH', '沪深300ETF', ['000300.SH']),
+    ('000905.SH', '中证500ETF', ['000905.SH', '000510.SH']),
+    ('000852.SH', '中证1000ETF', ['000852.SH']),
+    ('932000.CSI', '中证2000ETF', ['932000.CSI']),
+    ('000688.SH', '科创50ETF', ['000688.SH', '000698.SH']),
+    ('399006.SZ', '创业板ETF', ['399006.SZ', '399673.SZ']),
 ]
-ETF_MIN_AMOUNT_YI = 10.0   # 单只ETF当日成交额下限（亿元）
 
 
 def _fmt_date(d):
@@ -280,10 +282,10 @@ def compute_index_overview(rows: list) -> list:
 
 
 def collect_etf_amounts(conn, trade_date: str) -> dict:
-    """采集层：统计5类核心宽基ETF当日成交额（单只≥10亿，按类加总，单位亿元）。
+    """采集层：统计7类核心宽基ETF当日成交额（同一指数系列合并加总，单位亿元）。
 
     etf_daily_t.amount 单位千元（QIAN=100000 → 亿元）；
-    分类依据 etf_basic_t.index_code 精确匹配跟踪指数。
+    分类依据 etf_basic_t.index_code 精确匹配跟踪指数，同系列指数合并到同一类别。
     目标日无 ETF 数据时回退至 etf_daily_t 中 ≤ 目标日的最新交易日（actual_date）。
     """
     cursor = conn.cursor()
@@ -297,7 +299,7 @@ def collect_etf_amounts(conn, trade_date: str) -> dict:
         cursor.close()
         return result
 
-    codes = [c for c, _ in ETF_INDEX_CATEGORIES]
+    codes = sorted({x for _, _, cs in ETF_INDEX_CATEGORIES for x in cs})
     placeholders = ','.join(['%s'] * len(codes))
     cursor.execute(
         f"""SELECT b.index_code, COUNT(*) AS etf_cnt, SUM(d.amount) AS amount_qian
@@ -305,21 +307,22 @@ def collect_etf_amounts(conn, trade_date: str) -> dict:
             JOIN etf_basic_t b
               ON d.ts_code = b.ts_code COLLATE utf8mb4_unicode_ci
             WHERE d.trade_date = %s AND b.index_code IN ({placeholders})
-              AND d.amount >= %s
             GROUP BY b.index_code""",
-        [actual_date, *codes, ETF_MIN_AMOUNT_YI * QIAN])
+        [actual_date, *codes])
     rows = {r['index_code']: r for r in cursor.fetchall()}
     cursor.close()
-    result['items'] = [
-        {
+    items = []
+    for code, name, cat_codes in ETF_INDEX_CATEGORIES:
+        hit = [rows[x] for x in cat_codes if x in rows]
+        amount = sum(float(r['amount_qian']) for r in hit if r['amount_qian'])
+        items.append({
             'index_code': code,
             'name': name,
-            'etf_count': int(rows[code]['etf_cnt']) if code in rows else 0,
-            'amount_yi': (round(float(rows[code]['amount_qian']) / QIAN, 2)
-                          if code in rows and rows[code]['amount_qian'] else None),
-        }
-        for code, name in ETF_INDEX_CATEGORIES
-    ]
+            'index_codes': cat_codes,
+            'etf_count': sum(int(r['etf_cnt']) for r in hit),
+            'amount_yi': round(amount / QIAN, 2) if amount else None,
+        })
+    result['items'] = items
     return result
 
 

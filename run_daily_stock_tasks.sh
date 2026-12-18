@@ -5,7 +5,7 @@
 # 第三批任务：选股结果回测回填
 # 第四批任务：报告生成
 # 第五批任务：数据与任务监控
-# 任一任务失败后默认等待5分钟自动重试，成功后继续执行后续任务
+# 任一任务失败后默认等待1分钟自动重试，成功后继续执行后续任务
 
 set -e
 
@@ -19,8 +19,8 @@ else
 fi
 LOG_DIR="${SCRIPT_DIR}/cron_logs"
 DATE=$(date +%Y%m%d_%H%M%S)
-# 失败重试间隔：默认300秒（5分钟），可通过环境变量覆盖
-RETRY_INTERVAL_SECONDS="${RETRY_INTERVAL_SECONDS:-300}"
+# 失败重试间隔：默认60秒（1分钟），可通过环境变量覆盖
+RETRY_INTERVAL_SECONDS="${RETRY_INTERVAL_SECONDS:-60}"
 
 # 跨平台：强制所有 Python 子进程以 UTF-8 输出。
 # Windows 默认 stdout 编码为 GBK，各脚本日志里的中文/emoji（✅❌📊 等）会触发
@@ -28,8 +28,71 @@ RETRY_INTERVAL_SECONDS="${RETRY_INTERVAL_SECONDS:-300}"
 export PYTHONIOENCODING=utf-8
 export PYTHONUTF8=1
 
-rm -rf "${LOG_DIR}"
 mkdir -p "${LOG_DIR}"
+
+# ---- 运行状态标记（供 pages/任务与数据监控.html 判断“运行中”是否真实） ----
+LOCK_DIR="${LOG_DIR}/.run.lock"          # 单实例锁目录（mkdir 原子性）
+RUN_PID_FILE="${LOG_DIR}/daily_stock.pid"        # 首行 pid、次行 run_id
+HEARTBEAT_FILE="${LOG_DIR}/daily_stock.heartbeat" # 每 30 秒刷新 mtime
+FINISHED_FILE="${LOG_DIR}/daily_stock.finished"   # 正常/异常退出时写入本轮 run_id
+HEARTBEAT_PID=""
+
+file_mtime_epoch() {
+    # 跨平台取文件修改时间（BSD/macOS 为 date -r，GNU 为 date -r / stat -c）
+    date -r "$1" +%s 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+}
+
+# 单实例锁：避免定时调度与页面“一键执行”并发跑两轮——互相删除日志、抢同一批数据库行
+acquire_run_lock() {
+    if mkdir "${LOCK_DIR}" 2>/dev/null; then
+        return 0
+    fi
+    # 锁目录已存在：心跳仍在 2 分钟内更新说明上一轮确实还在跑，本轮直接跳过
+    if [ -f "${HEARTBEAT_FILE}" ]; then
+        local hb now
+        hb=$(file_mtime_epoch "${HEARTBEAT_FILE}")
+        now=$(date +%s)
+        if [ $((now - hb)) -lt 120 ]; then
+            return 1
+        fi
+    fi
+    rm -rf "${LOCK_DIR}"            # 上一轮已中断，清掉陈旧锁后重试一次
+    mkdir "${LOCK_DIR}" 2>/dev/null
+}
+
+cleanup_run_state() {
+    if [ -n "${HEARTBEAT_PID}" ]; then
+        kill "${HEARTBEAT_PID}" 2>/dev/null
+    fi
+    printf '%s\n' "${DATE}" > "${FINISHED_FILE}" 2>/dev/null
+    rm -f "${RUN_PID_FILE}" "${HEARTBEAT_FILE}" 2>/dev/null
+    rmdir "${LOCK_DIR}" 2>/dev/null
+    return 0
+}
+
+if ! acquire_run_lock; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 上一轮任务仍在运行（心跳未过期），本次跳过执行" \
+        >> "${LOG_DIR}/daily_stock_skipped_$(date +%Y%m%d).log"
+    exit 0
+fi
+trap cleanup_run_state EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+printf '%s\n%s\n' "$$" "${DATE}" > "${RUN_PID_FILE}"
+touch "${HEARTBEAT_FILE}"
+
+# 心跳：每 30 秒刷新一次；主进程消失后循环自动结束，页面不会再永久显示“运行中”
+(
+    while kill -0 "$$" 2>/dev/null; do
+        touch "${HEARTBEAT_FILE}"
+        sleep 30
+    done
+) &
+HEARTBEAT_PID=$!
+
+# 只清理 7 天前的历史日志（不再 rm -rf 整个目录，避免误删其它正在写入的日志）
+find "${LOG_DIR}" -maxdepth 1 -type f -name '*.log' -mtime +7 -delete 2>/dev/null || true
 
 log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "${LOG_DIR}/daily_stock_${DATE}.log"

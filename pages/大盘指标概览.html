@@ -151,7 +151,7 @@
 
   <div id="metricGroups"></div>
 
-  <!-- 4类核心宽基ETF成交额（仅最新JSON提供；历史日快照无该数据则隐藏） -->
+  <!-- 7类核心宽基ETF成交额（仅最新JSON提供；历史日快照无该数据则隐藏） -->
   <div id="etfAmountSection" style="display:none;"></div>
   <div class="kpi-chart-wrap" id="etfChartWrap">
     <div class="kc-head">
@@ -406,23 +406,24 @@ function renderIndices(indices) {
   }).join('');
 }
 
-// ---- 4类核心宽基ETF成交额：单只成交额≥10亿，按跟踪指数分组加总 ----
+// ---- 7类核心宽基ETF成交额：同一指数系列合并，加总全部ETF ----
 function renderEtfAmounts(etf) {
   var sec = document.getElementById('etfAmountSection');
   var items = (etf && etf.items) || [];
   if (!items.length) { sec.style.display = 'none'; return; }
-  var html = '<h3>核心宽基ETF当日成交额 <span class="cnt">单只成交额≥10亿 · 按跟踪指数分组加总 · 交易日 '
+  var html = '<h3>核心宽基ETF当日成交额 <span class="cnt">按指数系列合并加总 · 交易日 '
     + dashDate(etf.trade_date || '') + '</span></h3>';
-  html += '<table id="etfAmountTable"><tr><th>ETF类别</th><th>跟踪指数</th><th>入围只数</th><th>合计成交额（亿元）</th></tr>';
+  html += '<table id="etfAmountTable"><tr><th>ETF类别</th><th>跟踪指数</th><th>ETF只数</th><th>合计成交额（亿元）</th></tr>';
   items.forEach(function(x) {
+    var idxTxt = (x.index_codes && x.index_codes.length) ? x.index_codes.join(' / ') : x.index_code;
     html += '<tr class="etf-row" style="cursor:pointer" data-index_code="' + x.index_code + '" data-name="' + x.name + '">'
-      + '<td>' + x.name + '</td><td class="note">' + x.index_code + '</td>'
+      + '<td>' + x.name + '</td><td class="note">' + idxTxt + '</td>'
       + '<td style="text-align:right">' + (x.etf_count || 0) + ' 只</td>'
       + '<td style="text-align:right"><b>'
       + (x.amount_yi === null || x.amount_yi === undefined ? 'N/A' : x.amount_yi.toFixed(2))
       + '</b></td></tr>';
   });
-  html += '</table><div class="note">ETF行情由 update_etf_daily.py 采集；该类别当日无≥10亿成交的ETF时显示 N/A。点击行可查看该类别近30个交易日合计成交额走势。</div>';
+  html += '</table><div class="note">ETF行情由 update_etf_daily.py 采集；合计口径为同一指数系列下全部ETF成交额之和（中证500含中证A500、科创50含科创100、创业板含创业板50），与ETF专区一致；该类别当日无ETF行情时显示 N/A。点击行可查看该类别近30个交易日合计成交额走势。</div>';
   sec.innerHTML = html;
   sec.style.display = '';
   sec.querySelectorAll('.etf-row').forEach(function(tr) {

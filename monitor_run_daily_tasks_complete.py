@@ -9,6 +9,8 @@
   - app.py 的 /api/cron_tasks 接口调用 parse_cron_run() 获取解析结果。
   - write_run_log() 将解析结果持久化到 task_run_log_t 表。
   - app.py 的 /api/cron_run 手动触发接口调用 get_allowed_scripts() 做白名单校验。
+  - 状态判定以编排进程的心跳为证（cron_logs/daily_stock.pid/.heartbeat/.finished），
+    进程被中断（kill/崩溃/关机）的批次不再误报“运行中”，而是标记为 aborted。
 
 用法：
   # 从 app.py 导入
@@ -23,6 +25,7 @@ import glob
 import os
 import re
 import sys
+import time
 from datetime import datetime
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +37,14 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CRON_LOG_DIR = os.path.join(BASE_DIR, 'cron_logs')
 MANUAL_LOG_DIR = os.path.join(BASE_DIR, 'manual_logs')
 DAILY_SH_PATH = os.path.join(BASE_DIR, 'run_daily_stock_tasks.sh')
+
+# 编排脚本运行期写入的状态标记（run_daily_stock_tasks.sh 启动时创建、退出时清理），
+# 用于判断“运行中”是否真实：进程被中断后标记会缺失/过期，页面不再永久显示运行中。
+RUN_PID_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.pid')
+HEARTBEAT_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.heartbeat')
+FINISHED_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.finished')
+RUN_ALIVE_SECONDS = 120          # 心跳文件超过该秒数未刷新 → 判定进程已不在
+LEGACY_STALE_SECONDS = 15 * 60   # 老日志无心跳文件时的兜底：日志 15 分钟无写入即视为中断
 
 _CRON_TS_LINE = re.compile(r'^\[(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s?(?P<body>.*)$')
 # 新格式：[步骤1/20] 开始执行 指数日交易数据 (update_stock_index_daily.py)...
@@ -52,6 +63,10 @@ _BATCH_MARK = re.compile(
 # 批次切换：========== 第一批任务完成，开始第二批任务 ==========
 _BATCH_TRANSITION = re.compile(
     r'第[一二三四五六七八九十\d]+批任务完成，\s*开始第(?P<next>[一二三四五六七八九十\d]+)批任务'
+)
+# 失败重试：任务 update_stock_daily.py 执行失败，60 秒后进行第 1 次自动重试
+_CRON_RETRY = re.compile(
+    r'^任务\s+(?P<script>[\w.]+\.py)\s+执行失败[，,]\s*\d+\s*秒后进行第\s*(?P<num>\d+)\s*次自动重试'
 )
 
 
@@ -209,19 +224,81 @@ def _task_manifest_entry(t):
         'start': t.get('start'),
         'end': t.get('end'),
         'duration': t.get('duration'),
+        'retry': t.get('retry'),
         'detail_log': t.get('detail_log'),
     }
 
 
 def _summary_of(tasks):
-    """统计各状态任务数（含待运行 pending）。"""
+    """统计各状态任务数（含待运行 pending / 重试中 retrying / 已中断 aborted）。"""
     return {
         'total': len(tasks),
         'success': sum(1 for t in tasks if t['status'] == 'success'),
         'failed': sum(1 for t in tasks if t['status'] == 'failed'),
         'running': sum(1 for t in tasks if t['status'] == 'running'),
+        'retrying': sum(1 for t in tasks if t['status'] == 'retrying'),
+        'aborted': sum(1 for t in tasks if t['status'] == 'aborted'),
         'pending': sum(1 for t in tasks if t['status'] == 'pending'),
     }
+
+
+# ---------------------------------------------------------------------------
+# 运行状态标记：判断编排脚本是否真的还在跑
+# ---------------------------------------------------------------------------
+
+def read_run_pid():
+    """读取编排脚本写入的 pid 文件，返回 (pid, run_id)；不可用时返回 (None, '')。"""
+    try:
+        with open(RUN_PID_FILE, encoding='utf-8') as f:
+            lines = [x.strip() for x in f if x.strip()]
+    except OSError:
+        return None, ''
+    if not lines:
+        return None, ''
+    try:
+        pid = int(lines[0])
+    except ValueError:
+        return None, ''
+    return pid, (lines[1] if len(lines) > 1 else '')
+
+
+def _run_marked_finished(run_id):
+    """本轮是否已写入结束标记（正常结束或中途 exit 失败退出都会写）。"""
+    try:
+        with open(FINISHED_FILE, encoding='utf-8') as f:
+            return f.read().strip() == (run_id or '')
+    except OSError:
+        return False
+
+
+def cron_run_alive(run_id=None, log_mtime=None):
+    """编排脚本是否真的还在运行。
+
+    判定顺序：
+      1. pid 文件里的 run_id 与当前日志不一致 → 是另一轮的标记，本轮已不在；
+      2. 已写入本轮结束标记 → 已退出（正常结束或任务失败 exit）；
+      3. 有 pid 文件 → 以心跳文件时间（2 分钟）为准；
+      4. 老版本脚本生成的日志没有 pid/心跳 → 退化为「日志 15 分钟内仍有写入」。
+    进程被中断（kill/崩溃/关机）后以上条件都会失效，页面因此不会再永久显示“运行中”。
+    """
+    pid, pid_run_id = read_run_pid()
+    if run_id and pid_run_id and pid_run_id != run_id:
+        return False
+    if _run_marked_finished(run_id):
+        return False
+    if pid is not None:
+        try:
+            return (time.time() - os.path.getmtime(HEARTBEAT_FILE)) <= RUN_ALIVE_SECONDS
+        except OSError:
+            return False
+    if log_mtime is None:
+        return False
+    return (time.time() - log_mtime) <= LEGACY_STALE_SECONDS
+
+
+def cron_run_in_progress():
+    """供 /api/cron_run_all 使用：编排脚本是否正在运行（不依赖 Flask 进程内存态）。"""
+    return cron_run_alive(read_run_pid()[1] or None)
 
 
 # 例行任务全量清单缓存（sh 脚本变更需重启 Flask 生效）
@@ -328,6 +405,7 @@ def parse_cron_run():
 
     tasks = []
     pending = {}
+    pending_script = {}
     phase = ''
     batch_start = batch_end = None
     batch_failed = False
@@ -369,13 +447,16 @@ def parse_cron_run():
                     'start': ts,
                     'end': None,
                     'duration': None,
+                    'retry': None,
                 })
                 pending[(ms.group('step'), ms.group('script'))] = idx
+                pending_script[ms.group('script')] = idx
                 continue
 
             me = _CRON_END.match(body)
             if me:
                 idx = pending.pop((me.group('step'), me.group('script')), None)
+                pending_script.pop(me.group('script'), None)
                 if idx is None:
                     continue
                 ok = me.group('result') == '成功'
@@ -388,6 +469,15 @@ def parse_cron_run():
                     end=ts,
                     duration=round((end_dt - start_dt).total_seconds(), 1),
                 )
+                continue
+
+            # 失败自动重试：任务仍在执行中，标为“重试中”而不是一直显示“运行中”
+            mr = _CRON_RETRY.match(body)
+            if mr:
+                idx = pending_script.get(mr.group('script'))
+                if idx is not None:
+                    tasks[idx].update(status='retrying', retry=int(mr.group('num')))
+                continue
 
     detail_logs = _match_detail_logs([t['name'] for t in tasks], run_id)
     for t in tasks:
@@ -411,14 +501,27 @@ def parse_cron_run():
         merged.append(_task_manifest_entry(tasks[i]))
     tasks = merged
 
+    # 是否真的还在跑：没有结束行不等于仍在执行，需心跳/进程标记佐证
+    try:
+        log_mtime = os.path.getmtime(path)
+    except OSError:
+        log_mtime = None
+    run_alive = cron_run_alive(run_id, log_mtime)
+
     if batch_end:
         batch_status = 'failed' if batch_failed else 'success'
     elif batch_failed:
         batch_status = 'failed'
     elif batch_start:
-        batch_status = 'running'
+        batch_status = 'running' if run_alive else 'aborted'
     else:
         batch_status = 'unknown'
+
+    if batch_status == 'aborted':
+        # 编排进程已不在：仍停在 running/retrying 的任务实际是被中断，不能显示为运行中
+        for t in tasks:
+            if t['status'] in ('running', 'retrying'):
+                t['status'] = 'aborted'
 
     batch_duration = None
     if batch_start and batch_end:
@@ -603,7 +706,45 @@ def write_manual_run_log(script, status, start, end, duration, rc=None, log=None
 
 
 # ---------------------------------------------------------------------------
-# 四、独立运行入口
+# 四、旧批次收尾：把已无对应进程、却仍停留在 running 的历史批次置为中断
+# ---------------------------------------------------------------------------
+
+def close_stale_runs(active_run_id=None):
+    """把 task_run_log_t 中已结束/已中断、batch_status 仍为 running 的批次收尾。
+
+    参数：
+      active_run_id: 当前确实仍在运行的批次编号，传 None 表示没有存活批次。
+
+    编排进程被中断（kill/崩溃/关机）时不会写结束记录，若不收尾，
+    这些行会永久停留在 running，与页面/真实状态不一致。返回更新行数。
+    """
+    from module_mysql_connection import get_mysql_connection, close_connection
+
+    conn = get_mysql_connection()
+    if not conn:
+        return 0
+    try:
+        sql = ("UPDATE task_run_log_t "
+               "SET batch_status='aborted', "
+               "    status=CASE WHEN status IN ('running','retrying') THEN 'aborted' ELSE status END "
+               "WHERE source='cron' AND batch_status='running'")
+        args = []
+        if active_run_id:
+            sql += " AND run_id <> %s"
+            args.append(active_run_id)
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            n = cur.rowcount
+        conn.commit()
+        return n
+    except Exception:
+        return 0
+    finally:
+        close_connection(conn)
+
+
+# ---------------------------------------------------------------------------
+# 五、独立运行入口
 # ---------------------------------------------------------------------------
 
 if __name__ == '__main__':

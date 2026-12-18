@@ -118,6 +118,8 @@ from monitor_run_daily_tasks_complete import (
     write_run_log,
     write_manual_run_log,
     get_allowed_scripts,
+    close_stale_runs,
+    cron_run_in_progress,
     CRON_LOG_DIR,
     MANUAL_LOG_DIR,
 )
@@ -1345,9 +1347,17 @@ def market_overview():
 # 头部核心指数概览 / 核心宽基ETF成交额口径（与 report_market_overview_metrix.py 保持一致）
 _OVERVIEW_INDEX_NAMES = [('000001.SH', '上证指数'), ('000688.SH', '科创50'),
                          ('399006.SZ', '创业板指'), ('000985.CSI', '中证全指')]
-_OVERVIEW_ETF_CATEGORIES = [('000016.SH', '上证50ETF'), ('000300.SH', '沪深300ETF'),
-                            ('000905.SH', '中证500ETF'), ('000688.SH', '科创50ETF'),
-                            ('399006.SZ', '创业板ETF')]
+# 核心宽基ETF类别：(类别主指数, 类别名, 纳入统计的全部跟踪指数)
+# 同一指数系列合并统计：中证500含中证A500，科创50含科创100，创业板含创业板50
+_OVERVIEW_ETF_CATEGORIES = [
+    ('000016.SH', '上证50ETF', ['000016.SH']),
+    ('000300.SH', '沪深300ETF', ['000300.SH']),
+    ('000905.SH', '中证500ETF', ['000905.SH', '000510.SH']),
+    ('000852.SH', '中证1000ETF', ['000852.SH']),
+    ('932000.CSI', '中证2000ETF', ['932000.CSI']),
+    ('000688.SH', '科创50ETF', ['000688.SH', '000698.SH']),
+    ('399006.SZ', '创业板ETF', ['399006.SZ', '399673.SZ']),
+]
 
 
 def _fetch_market_overview_snapshot(conn, date):
@@ -1391,28 +1401,32 @@ def _fetch_market_overview_snapshot(conn, date):
                     'amount_yi': round(float(amt) / 100000, 1) if amt else None,
                 })
 
-            # 核心宽基ETF当日成交额（单只≥10亿，按跟踪指数分组加总；单位千元→亿元）
+            # 核心宽基ETF当日成交额（同一指数系列合并，按类别加总全部ETF；单位千元→亿元）
             cur.execute(
                 "SELECT MAX(trade_date) AS d FROM etf_daily_t WHERE trade_date <= %s", (date,))
             e = cur.fetchone()
             etf_date = str(e['d']) if e and e['d'] else None
             if etf_date:
-                ecodes = [c for c, _ in _OVERVIEW_ETF_CATEGORIES]
+                ecodes = sorted({x for _, _, cs in _OVERVIEW_ETF_CATEGORIES for x in cs})
                 eph = ','.join(['%s'] * len(ecodes))
                 cur.execute(
                     "SELECT b.index_code, COUNT(*) AS etf_cnt, SUM(d.amount) AS amount_qian "
                     "FROM etf_daily_t d JOIN etf_basic_t b "
                     "  ON d.ts_code = b.ts_code COLLATE utf8mb4_unicode_ci "
-                    f"WHERE d.trade_date = %s AND b.index_code IN ({eph}) AND d.amount >= %s "
+                    f"WHERE d.trade_date = %s AND b.index_code IN ({eph}) "
                     "GROUP BY b.index_code",
-                    [etf_date, *ecodes, 1000000])
+                    [etf_date, *ecodes])
                 erows = {r['index_code']: r for r in cur.fetchall()}
-                etf_amounts = {'trade_date': etf_date, 'items': [{
-                    'index_code': c, 'name': n,
-                    'etf_count': int(erows[c]['etf_cnt']) if c in erows else 0,
-                    'amount_yi': (round(float(erows[c]['amount_qian']) / 100000, 2)
-                                  if c in erows and erows[c]['amount_qian'] else None),
-                } for c, n in _OVERVIEW_ETF_CATEGORIES]}
+                items = []
+                for c, n, codes in _OVERVIEW_ETF_CATEGORIES:
+                    hit = [erows[x] for x in codes if x in erows]
+                    amt = sum(float(r['amount_qian']) for r in hit if r['amount_qian'])
+                    items.append({
+                        'index_code': c, 'name': n, 'index_codes': codes,
+                        'etf_count': sum(int(r['etf_cnt']) for r in hit),
+                        'amount_yi': round(amt / 100000, 2) if amt else None,
+                    })
+                etf_amounts = {'trade_date': etf_date, 'items': items}
         except Exception:
             indices = []
             etf_amounts = {'trade_date': None, 'items': []}
@@ -1556,9 +1570,8 @@ def api_market_overview_index_kline():
     })
 
 
-# 核心宽基ETF类别（与 report_market_overview_metrix.ETF_INDEX_CATEGORIES 一致）
-_ETF_TREND_CATEGORIES = {'000016.SH', '000300.SH', '000905.SH', '000688.SH', '399006.SZ'}
-_ETF_MIN_AMOUNT_QIAN = 10.0 * 100000   # 单只ETF当日成交额下限：10亿元 → 千元
+# 核心宽基ETF类别主指数 → 纳入统计的全部跟踪指数（与 _OVERVIEW_ETF_CATEGORIES 一致）
+_ETF_TREND_CATEGORIES = {c: codes for c, _, codes in _OVERVIEW_ETF_CATEGORIES}
 
 
 @app.route('/api/market_overview_etf_trend')
@@ -1569,7 +1582,7 @@ def api_market_overview_etf_trend():
     参数：query/body 参数 index_code、days
     返回：JSON {ok, index_code, count, points, error}
 
-    口径与核心宽基ETF当日成交额列表一致：单只ETF成交额≥10亿才计入，按跟踪指数分组加总。
+    口径与核心宽基ETF当日成交额列表一致：同一指数系列合并后加总该类别下全部ETF。
         index_code 仅限 5 类核心宽基（上证50/沪深300/中证500/科创50/创业板）。"""
     index_code = (request.args.get('index_code') or '').strip()
     days = (request.args.get('days') or '30').strip()
@@ -1593,14 +1606,15 @@ def api_market_overview_etf_trend():
             cur.close()
             return jsonify({'error': '无ETF日线数据'}), 404
         placeholders = ','.join(['%s'] * len(dates))
+        cat_codes = _ETF_TREND_CATEGORIES[index_code]
+        cph = ','.join(['%s'] * len(cat_codes))
         cur.execute(
             f"SELECT d.trade_date, SUM(d.amount) AS amount_qian "
             f"FROM etf_daily_t d "
             f"JOIN etf_basic_t b ON d.ts_code = b.ts_code COLLATE utf8mb4_unicode_ci "
-            f"WHERE d.trade_date IN ({placeholders}) AND b.index_code = %s "
-            f"  AND d.amount >= %s "
+            f"WHERE d.trade_date IN ({placeholders}) AND b.index_code IN ({cph}) "
             f"GROUP BY d.trade_date ORDER BY d.trade_date",
-            [*dates, index_code, _ETF_MIN_AMOUNT_QIAN])
+            [*dates, *cat_codes])
         amounts = {str(r['trade_date']): r['amount_qian'] for r in cur.fetchall()}
         cur.close()
     finally:
@@ -2173,8 +2187,67 @@ def _release_task_lock(script):
 
 
 def _manual_snapshot(script):
+    """手动执行状态：优先取本进程内存态，缺失时回落到 task_run_log_t 的最近记录。
+
+    内存态只存在于启动该任务的 Flask 进程内，Flask 重启或多进程部署后会丢失；
+    回落到数据库可保证页面显示的手动执行结果与真实执行记录一致。
+    """
     st = _manual_state.get(script)
-    return {k: v for k, v in st.items() if k != 'proc'} if st else None
+    if st:
+        return {k: v for k, v in st.items() if k != 'proc'}
+    return _manual_snapshot_from_db(script)
+
+
+# 手动执行状态回落查询缓存：{脚本名: (缓存时间戳, 快照)}，避免页面轮询时反复查库
+_manual_snapshot_cache = {}
+_MANUAL_SNAPSHOT_TTL = 10   # 秒
+
+
+def _manual_snapshot_from_db(script):
+    now = time.time()
+    cached = _manual_snapshot_cache.get(script)
+    if cached and now - cached[0] < _MANUAL_SNAPSHOT_TTL:
+        return cached[1]
+
+    snap = None
+    conn = None
+    try:
+        conn = get_mysql_connection()
+        if conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT status, start_time, end_time, duration_sec, detail_log "
+                    "FROM task_run_log_t "
+                    "WHERE script_name = %s AND source IN ('manual','strategy') "
+                    "  AND start_time >= %s "
+                    "ORDER BY start_time DESC LIMIT 1",
+                    (script, datetime.now().strftime('%Y-%m-%d 00:00:00')))
+                row = cursor.fetchone()
+            if row and row.get('start_time'):
+                status = row['status']
+                # 记录仍是 running 但本进程并未跟踪该任务：说明启动它的进程已退出
+                if status == 'running':
+                    status = 'aborted'
+                snap = {
+                    'status': status,
+                    'start': row['start_time'].strftime('%Y-%m-%d %H:%M:%S'),
+                    'end': row['end_time'].strftime('%Y-%m-%d %H:%M:%S') if row['end_time'] else None,
+                    'duration': (float(row['duration_sec'])
+                                 if row['duration_sec'] is not None else None),
+                    'rc': None,
+                    'log': row['detail_log'],
+                }
+    except Exception:
+        snap = None
+    finally:
+        if conn:
+            try:
+                close_connection(conn)
+            except Exception:
+                pass
+
+    _manual_snapshot_cache[script] = (now, snap)
+    return snap
 
 
 def _reap_manual_process(script, proc, started, log_fp,
@@ -2220,12 +2293,18 @@ def api_cron_tasks():
     if data is None:
         data = {'log_dir_exists': False, 'has_run': False, 'tasks': [],
                 'summary': {'total': 0, 'success': 0, 'failed': 0,
-                            'running': 0, 'pending': 0}}
+                            'running': 0, 'retrying': 0, 'aborted': 0, 'pending': 0}}
     for task in data.get('tasks', []):
         task['manual'] = _manual_snapshot(task['name'])
     if data.get('has_run'):
         try:
             write_run_log(data)
+        except Exception:
+            pass
+        try:
+            # 已中断的历史批次不再在 task_run_log_t 里残留 running
+            close_stale_runs(data.get('run_id')
+                             if data.get('batch_status') == 'running' else None)
         except Exception:
             pass
     return jsonify(data)
@@ -2432,7 +2511,7 @@ def api_cron_run_batch():
 
 
 # ---------------------------------------------------------------------------
-# 整体单次执行：run_daily_stock_tasks.sh（19 步全流程编排，等同定时调度手动跑一次）
+# 整体单次执行：run_daily_stock_tasks.sh（33 步全流程编排，等同定时调度手动跑一次）
 # ---------------------------------------------------------------------------
 
 _RUN_ALL_SCRIPT = 'run_daily_stock_tasks.sh'
@@ -2453,7 +2532,7 @@ def _reap_run_all_process(proc, started, log_fp):
 
 @app.route('/api/cron_run_all', methods=['POST'])
 def api_cron_run_all():
-    """功能：后台整体单次执行 run_daily_stock_tasks.sh（19 步全流程）。
+    """功能：后台整体单次执行 run_daily_stock_tasks.sh（33 步全流程）。
 
     方法：POST
     参数：无
@@ -2464,6 +2543,11 @@ def api_cron_run_all():
     with _run_all_lock:
         if _run_all_state.get('status') == 'running':
             return jsonify({'error': '全量任务正在执行中，请勿重复触发',
+                            'state': dict(_run_all_state)}), 409
+        # 内存态会随 Flask 重启丢失：以编排脚本的进程标记为准再判一次，
+        # 避免定时调度正在跑时又从页面点一次，两轮并发互相删日志、抢数据库
+        if cron_run_in_progress():
+            return jsonify({'error': '定时调度的全量任务正在进行中（进程仍在运行），请勿重复触发',
                             'state': dict(_run_all_state)}), 409
         script_path = os.path.join(BASE_DIR, _RUN_ALL_SCRIPT)
         if not os.path.isfile(script_path):

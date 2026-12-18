@@ -282,11 +282,16 @@ def analyze(df: pd.DataFrame, name: str = "",
             continue
         t1_idx, t1_high = t1
         rise = t1_high / p0_low - 1
-        if rise >= min_rise and t1_idx < n - MIN_WAVE2_DAYS:   # 2浪须有足够的调整交易日
-            candidates.append((p0_idx, p0_low, t1_idx, t1_high, rise))
+        if rise < min_rise or t1_idx >= n - MIN_WAVE2_DAYS:
+            continue
+        # T1 必须是 P0 到 T1 之间的最高枢轴高点：否则说明真正的波段顶更早，
+        # 当前 T1 只是下跌途中的反弹高点（如 12-10），应剔除该候选
+        if any(h > t1_high for i, h in hi_iter if p0_idx < i <= t1_idx):
+            continue
+        candidates.append((p0_idx, p0_low, t1_idx, t1_high, rise))
     if not candidates:
         return res
-    # 取最近（T1 最大）的候选
+    # 剔除假顶后取最近（P0 最靠后）的一组，保证识别的是当前波段而非更早的历史波段
     p0_idx, p0, t1_idx, t1, rise = candidates[-1]
 
     # ---- 2 浪区间：T1 之后至今 ----

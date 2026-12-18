@@ -162,7 +162,7 @@
           <th>最新价</th>
           <th>涨跌幅</th>
           <th>成交量(手)</th>
-          <th>成交额(千元)</th>
+          <th>成交额(亿)</th>
         </tr>
       </thead>
       <tbody id="etfBody"></tbody>
@@ -211,12 +211,12 @@ function fmtVol(n) {
   if (v >= 10000) return (v / 10000).toFixed(2) + '万';
   return v.toFixed(0);
 }
+// amount 原始单位为千元，展示时换算为亿元（1 亿 = 100,000 千元）
 function fmtAmount(n) {
   if (n === null || n === undefined || n === '') return '<span class="null">--</span>';
   const v = Number(n);
   if (isNaN(v)) return '<span class="null">--</span>';
-  if (v >= 10000) return (v / 10000).toFixed(2) + '万';
-  return v.toFixed(0);
+  return (v / 100000).toFixed(2) + '亿';
 }
 
 const PAGE_SIZE = 12;        // 每页最多展示 12 只

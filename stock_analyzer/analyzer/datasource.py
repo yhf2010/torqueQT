@@ -332,7 +332,7 @@ def industry_constituents(board_code: str = "", name: str = "", max_pages: int =
 
     参数 board_code 兼容旧调用（同花顺板块代码），name 为板块名（东财与同花顺命名基本一致）。
     """
-    ck = f"cons::{name}::{board_code}"
+    ck = f"cons2::{name}::{board_code}"
     hit = CACHE.get(ck, CACHE_TTL["industry"])
     if hit is not None:
         return hit
@@ -412,8 +412,8 @@ def _cons_ths(board_code: str, max_pages: int = 12) -> pd.DataFrame:
               "amplitude", "amount", "float_shares", "float_mv", "pe"]:
         df[c] = df[c].map(to_num)
     df["code"] = df["code"].astype(str).str.zfill(6)
-    df["amount"] = df["amount"] * 1e8
-    df["float_mv"] = df["float_mv"] * 1e8
+    # 同花顺页面成交额/流通市值带「亿/万」单位（如 0.41亿 / 12.30亿），
+    # to_num 已换算成元，这里不能再乘 1e8，否则报告里会放大 1 亿倍
     return df.drop_duplicates(subset=["code"]).reset_index(drop=True)
 
 

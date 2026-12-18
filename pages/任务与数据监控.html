@@ -91,6 +91,11 @@
   .badge.running::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
                            background: #1a73e8; margin-right: 6px; vertical-align: 1px;
                            animation: pulse 1.2s infinite; }
+  .badge.retrying { background: #fff4e0; color: #b07400; }
+  .badge.retrying::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+                            background: #e8a33d; margin-right: 6px; vertical-align: 1px;
+                            animation: pulse 1.2s infinite; }
+  .badge.aborted { background: #fdecec; color: #b3261e; }
   @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
   .muted { color: #b4bdc8; }
   .log-link { color: #1a73e8; cursor: pointer; text-decoration: none; font-size: 12.5px; }
@@ -271,17 +276,21 @@ function fmtDuration(sec) {
   return m + ' 分 ' + s + ' 秒';
 }
 function clock(ts) { return ts ? esc(ts.slice(11)) : '<span class="muted">-</span>'; }
-function statusBadge(st) {
+function statusBadge(st, retry) {
   if (st === 'success') return '<span class="badge success">成功</span>';
   if (st === 'failed') return '<span class="badge failed">失败</span>';
+  if (st === 'aborted') return '<span class="badge aborted">已中断</span>';
   if (st === 'pending') return '<span class="badge pending">待运行</span>';
+  if (st === 'retrying') return '<span class="badge retrying">重试中'
+    + (retry ? '（第 ' + retry + ' 次）' : '') + '</span>';
   return '<span class="badge running">运行中</span>';
 }
 
 // 综合定时解析与手动执行状态：手动触发且触发时间更晚时，状态与起止时间均以手动执行为准；
-// 避免覆盖后续定时运行的实际结果
+// 避免覆盖后续定时运行的实际结果（“已中断”的手动记录只体现在手动执行结果列，不覆盖定时状态）
 function effectiveTask(t) {
-  if (t.manual && t.manual.status && (!t.start || (t.manual.start && t.manual.start > t.start))) {
+  if (t.manual && t.manual.status && t.manual.status !== 'aborted'
+      && (!t.start || (t.manual.start && t.manual.start > t.start))) {
     return {status: t.manual.status, start: t.manual.start, end: t.manual.end, duration: t.manual.duration};
   }
   return {status: t.status, start: t.start, end: t.end, duration: t.duration};
@@ -327,7 +336,12 @@ function manualStateHtml(m) {
   if (!m) return '';
   if (m.status === 'running') {
     return '<div class="manual-state"><span class="ms-running">执行中…</span><br>'
-      + '开始 ' + esc(m.start.slice(11)) + '</div>';
+      + '开始 ' + esc((m.start || '').slice(11)) + '</div>';
+  }
+  if (m.status === 'aborted') {
+    // 记录仍停在 running 但启动它的进程已退出：按“中断”展示，避免误报执行中
+    return '<div class="manual-state"><span class="ms-failed">⚠ 已中断</span><br>'
+      + esc((m.start || '').slice(11)) + '</div>';
   }
   const ok = m.status === 'success';
   return '<div class="manual-state"><span class="' + (ok ? 'ms-success' : 'ms-failed') + '">'
@@ -393,30 +407,36 @@ function render(d) {
   }
 
   const batchMap = {success:['成功','v-green'], failed:['失败','v-red'],
-                    running:['运行中','v-blue'], unknown:['未知','v-gray']};
+                    running:['运行中','v-blue'], aborted:['已中断','v-red'],
+                    unknown:['未知','v-gray']};
   const [bt, bc] = batchMap[d.batch_status] || ['-','v-gray'];
   document.getElementById('kBatch').textContent = bt;
   document.getElementById('kBatch').className = 'value ' + bc;
   document.getElementById('kBatchSub').textContent = d.batch_duration != null
-    ? '总耗时 ' + fmtDuration(d.batch_duration) : (d.batch_status === 'running' ? '尚未结束' : '');
+    ? '总耗时 ' + fmtDuration(d.batch_duration)
+    : (d.batch_status === 'running' ? '尚未结束'
+        : (d.batch_status === 'aborted' ? '进程已中断（无结束记录）' : ''));
   // KPI 统计指标：与任务行状态同源（rowStatus 综合定时/手动状态），
   // 手动触发后随自动轮询实时更新（运行中↔待运行↔成功/失败）
-  const stat = {success: 0, failed: 0, running: 0, pending: 0};
+  const stat = {success: 0, failed: 0, running: 0, pending: 0, retrying: 0, aborted: 0};
   d.tasks.forEach(function(t) {
     var st = rowStatus(t);
     if (stat[st] !== undefined) stat[st]++;
   });
   document.getElementById('kTotal').textContent = d.tasks.length;
   document.getElementById('kSuccess').textContent = stat.success;
-  document.getElementById('kFailed').textContent = stat.failed;
-  document.getElementById('kRunning').textContent = stat.running;
+  // 失败含“已中断”（进程中断的任务实际未成功），运行中含“重试中”
+  document.getElementById('kFailed').textContent = stat.failed + stat.aborted;
+  document.getElementById('kRunning').textContent = stat.running + stat.retrying;
   document.getElementById('kPending').textContent = stat.pending;
 
   document.getElementById('runMeta').innerHTML = !d.has_run ? '' : (
     '<span>运行日期：<b>' + esc(d.run_date) + ' ' + esc(d.run_time) + '</b></span>'
     + '<span>运行编号：<b>' + esc(d.run_id) + '</b></span>'
     + '<span>开始时间：<b>' + esc(d.batch_start || '-') + '</b></span>'
-    + '<span>结束时间：<b>' + esc(d.batch_end || (d.batch_status === 'running' ? '运行中…' : '-')) + '</b></span>'
+    + '<span>结束时间：<b>' + esc(d.batch_end
+        || (d.batch_status === 'running' ? '运行中…'
+            : (d.batch_status === 'aborted' ? '中断（进程已退出）' : '-'))) + '</b></span>'
     + '<span>编排日志：<b>cron_logs/' + esc(d.log_file) + '</b></span>');
 
   document.getElementById('taskBody').innerHTML = d.tasks.map((t, i) => {
@@ -428,7 +448,7 @@ function render(d) {
     + '<td class="left"><span class="script">' + esc(t.task_name || t.name) + '</span>'
     + (t.task_name ? '<div class="script-file">' + esc(t.name) + '</div>' : '') + '</td>'
     + '<td><span class="phase">' + esc(t.phase || '-') + '</span></td>'
-    + '<td>' + statusBadge(eff.status) + '</td>'
+    + '<td>' + statusBadge(eff.status, t.retry) + '</td>'
     + '<td>' + clock(eff.start) + '</td>'
     + '<td>' + (eff.end ? clock(eff.end)
         : (eff.status === 'running' && eff.start ? '<span class="muted">运行中…</span>' : '<span class="muted">-</span>')) + '</td>'
@@ -504,9 +524,10 @@ async function refresh() {
     const r = await fetch('/api/cron_tasks');
     const d = await r.json();
     render(d);
-    // 存在执行中的任务（手动或定时）时自动轮询，结束后状态/耗时自动更新
+    // 存在执行中/重试中的任务（手动或定时）时自动轮询，结束后状态/耗时自动更新
     if (d.tasks && d.tasks.some(t =>
-        (t.manual && t.manual.status === 'running') || t.status === 'running')) {
+        (t.manual && t.manual.status === 'running')
+        || t.status === 'running' || t.status === 'retrying')) {
       _pollTimer = setTimeout(refresh, 3000);
     }
   } catch (e) {
@@ -646,7 +667,7 @@ function renderRunAll(st) {
     btn.disabled = true;
     btn.textContent = '全量任务执行中…';
     html = '<span class="ms-running">执行中…</span> 开始于 ' + esc((st.start || '').slice(11))
-      + '（25 个步骤按序执行，进度可看下表）';
+      + '（33 个步骤按序执行，进度可看下表）';
   } else {
     btn.disabled = false;
     btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
@@ -714,8 +735,8 @@ function pollRunAll() {
 }
 
 document.getElementById('runAllBtn').addEventListener('click', async function () {
-  if (!confirm('将在后台按顺序执行全部 19 个定时任务（run_daily_stock_tasks.sh）。\n\n'
-    + '注意：脚本启动时会清空并重建 cron_logs 目录，整体耗时较长。\n确定立即执行？')) return;
+  if (!confirm('将在后台按顺序执行全部 33 个定时任务（run_daily_stock_tasks.sh）。\n\n'
+    + '注意：若定时调度已在运行，本次会被拒绝（单实例保护）；整体耗时较长。\n确定立即执行？')) return;
   var btn = document.getElementById('runAllBtn');
   btn.disabled = true;
   btn.textContent = '提交中…';
