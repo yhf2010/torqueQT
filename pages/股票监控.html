@@ -76,7 +76,7 @@
   .confirm-actions button:hover { background: #f2f4f7; }
   .confirm-actions button.danger { background: #d93025; border-color: #d93025; color: #fff; }
   .confirm-actions button.danger:hover { background: #b7271d; }
-  /* 监控信息：超过7天的预警默认折叠，点击展开行查看 */
+  /* 监控信息：仅最近2个交易日的预警默认展示，更早的折叠，点击展开行查看 */
   #logBody tr.old-row { display: none; }
   #logBody.expanded tr.old-row { display: table-row; }
   #logBody tr.log-toggle-row td { text-align: center; color: #2b6cb0; cursor: pointer; background: #f7fafc; font-size: 13px; }
@@ -224,19 +224,18 @@ function loadLogs() {
         body.innerHTML = '<tr><td colspan="8" class="empty">有效期内的监控规则暂无预警信息</td></tr>';
         return;
       }
-      // 最近7天（含今天）直接展示；超过7天的折叠，点击底部展开行查看
-      var cutoff = new Date();
-      cutoff.setHours(0, 0, 0, 0);
-      cutoff.setDate(cutoff.getDate() - 6);
+      // 默认只展示最近 2 个交易日的预警，更早的折叠到底部展开行查看
+      var recentDates = [];
+      _logs.forEach(function (x) {
+        var s = String(x.trade_date || '').replace(/\D/g, '').slice(0, 8);
+        if (s.length === 8 && recentDates.indexOf(s) < 0) recentDates.push(s);
+      });
+      var keepDates = recentDates.slice(0, 2);   // 接口已按 trade_date 倒序返回
       body.classList.remove('expanded');
       var olderCount = 0;
       var html = _logs.map(function (x, i) {
         var s = String(x.trade_date || '').replace(/\D/g, '').slice(0, 8);
-        var old = false;
-        if (s.length === 8) {
-          var dt = new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
-          old = dt < cutoff;
-        }
+        var old = s.length === 8 && keepDates.indexOf(s) < 0;
         if (old) olderCount++;
         return '<tr class="data-row' + (old ? ' old-row' : '') + '" data-code="' + esc(x.ts_code) + '" data-name="' + esc(x.stock_name) + '">' +
                '<td class="center">' + (i + 1) + '</td>' +

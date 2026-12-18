@@ -4777,6 +4777,137 @@ def api_index_ma5():
     return jsonify({'ok': True, 'key': key, 'name': name, 'dates': dates, 'ma5': ma5})
 
 
+def _to_stock_ts_code(code):
+    """6 位代码 / sh600000 / 600000.SH → 600000.SH（stock_daily_t 口径）。"""
+    s = str(code or '').strip().upper()
+    m = re.match(r'^(?:SH|SZ|BJ)?(\d{6})(?:\.(SH|SZ|BJ))?$', s)
+    if not m:
+        return s
+    digits, suffix = m.group(1), m.group(2)
+    if not suffix:
+        if digits[0] == '6':
+            suffix = 'SH'
+        elif digits[0] == '4' or digits[:2] in ('83', '87', '92', '88'):
+            suffix = 'BJ'
+        else:
+            suffix = 'SZ'
+    return f'{digits}.{suffix}'
+
+
+def _resolve_ma_target(raw):
+    """功能：把【均线对比】输入的名称/代码解析为标的。
+
+    方法：代码优先在 stock_info_t / etf_basic_t 中匹配；名称先精确后包含匹配；
+    股票优先于 ETF，命中多个时返回候选列表让用户细化输入。
+    返回：(ts_code, 名称, 类型 stock/etf, 候选列表)"""
+    s = str(raw or '').strip()
+    if not s:
+        return None, None, None, []
+    m = re.match(r'^(?:SH|SZ|BJ)?(\d{6})(?:\.(SH|SZ|BJ))?$', s.upper())
+    if m:                                          # 6 位代码：股票 → ETF
+        like = m.group(1) + '.%'
+        rows = query_db("SELECT ts_code, stock_name FROM stock_info_t "
+                        "WHERE ts_code LIKE %s LIMIT 1", (like,)) or []
+        if rows:
+            return rows[0]['ts_code'], rows[0]['stock_name'], 'stock', []
+        rows = query_db("SELECT ts_code, csname FROM etf_basic_t "
+                        "WHERE ts_code LIKE %s LIMIT 1", (like,)) or []
+        if rows:
+            return rows[0]['ts_code'], rows[0]['csname'], 'etf', []
+        return None, None, None, []
+
+    for table, name_col, kind in (('stock_info_t', 'stock_name', 'stock'),
+                                  ('etf_basic_t', 'csname', 'etf')):
+        for pattern in ('%s', '%%%s%%'):
+            rows = query_db(f"SELECT ts_code, {name_col} AS name FROM {table} "
+                            f"WHERE {name_col} LIKE %s LIMIT 20",
+                            (pattern % s,)) or []
+            if len(rows) == 1:
+                return rows[0]['ts_code'], rows[0]['name'], kind, []
+            if rows:
+                return None, None, None, rows
+    return None, None, None, []
+
+
+@app.route('/api/ma_compare_search')
+def api_ma_compare_search():
+    """功能：【均线对比】输入框名称联想，按关键字返回股票与 ETF 候选。
+
+    方法：GET
+    参数：kw（代码或名称片段）
+    返回：JSON {ok, items:[{ts_code, name, kind, label}]}"""
+    kw = (request.args.get('kw') or '').strip()
+    if not kw:
+        return jsonify({'ok': True, 'items': []})
+    like, prefix = f'%{kw}%', f'{kw}%'
+    items, seen = [], set()
+    for table, name_col, kind in (('stock_info_t', 'stock_name', 'stock'),
+                                  ('etf_basic_t', 'csname', 'etf')):
+        rows = query_db(f"SELECT ts_code, {name_col} AS name FROM {table} "
+                        f"WHERE ts_code LIKE %s OR {name_col} LIKE %s "
+                        f"ORDER BY ({name_col} LIKE %s) DESC, ts_code LIMIT 6",
+                        (like, like, prefix)) or []
+        for r in rows:
+            if r['ts_code'] in seen:
+                continue
+            seen.add(r['ts_code'])
+            items.append({'ts_code': r['ts_code'], 'name': r['name'], 'kind': kind,
+                          'label': f"{r['name']} {r['ts_code']}"})
+    return jsonify({'ok': True, 'items': items[:12]})
+
+
+@app.route('/api/stock_ma_overlay')
+def api_stock_ma_overlay():
+    """功能：返回任意股票/ETF 最近约 600 个交易日的 MA5/MA30，供K线图【均线对比】叠加展示。
+
+    方法：GET
+    参数：query/body 参数 code（股票/ETF 代码或名称）、ma（5 / 30）
+    返回：JSON {ok, ts_code, stock_name, kind, ma, dates, values, error}"""
+    raw = (request.args.get('code') or '').strip()
+    ma = (request.args.get('ma') or '5').strip()
+    if not raw:
+        return jsonify({'ok': False, 'error': '缺少 code 参数'}), 400
+    if ma not in ('5', '30'):
+        return jsonify({'ok': False, 'error': 'ma 须为 5 或 30'}), 400
+
+    # 名称/代码统一解析为 ts_code（重名时要求用户输入更精确的名称或代码）
+    try:
+        ts_code, stock_name, kind, candidates = _resolve_ma_target(raw)
+    except RuntimeError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 500
+    if candidates:
+        names = '、'.join(f"{c['name']}({c['ts_code']})" for c in candidates[:5])
+        return jsonify({'ok': False,
+                        'error': f'匹配到 {len(candidates)} 个标的（{names}），请输入更精确的名称或代码'}), 400
+    if not ts_code:
+        return jsonify({'ok': False, 'error': f'未找到股票/ETF：{raw}'}), 404
+
+    # 多取 ma-1 根，保证区间首日也有完整均线值
+    n = int(ma)
+    table = 'etf_daily_t' if kind == 'etf' else 'stock_daily_t'
+    rows = query_db(f"""
+        SELECT trade_date, close FROM {table}
+        WHERE ts_code = %s ORDER BY trade_date DESC LIMIT %s
+    """, (ts_code, 600 + n - 1))
+    if rows is None:
+        return jsonify({'ok': False, 'error': '数据库连接失败'}), 500
+    if not rows:
+        return jsonify({'ok': False, 'error': f'未找到 {ts_code} 的日线数据'}), 404
+
+    rows = list(reversed(rows))          # 正序
+    closes = [float(r['close']) for r in rows]
+    dates = [_fmt_date(r['trade_date']) for r in rows]
+    values = []
+    for i in range(len(closes)):
+        if i < n - 1:
+            values.append(None)
+        else:
+            values.append(round(sum(closes[i - n + 1:i + 1]) / n, 2))
+
+    return jsonify({'ok': True, 'ts_code': ts_code, 'stock_name': stock_name, 'kind': kind, 'ma': n,
+                    'dates': dates[-600:], 'values': values[-600:]})
+
+
 @app.route('/api/stock_sr_levels')
 def api_get_stock_sr_levels():
     """功能：读取某只股票保存在 stock_line_t 中的压力位/支撑位/趋势线。
@@ -5214,7 +5345,7 @@ def api_industry_heat_limit_up_down():
                                 'error': '暂无行情数据'})
             cur.execute(
                 "SELECT d.ts_code, s.stock_name, s.industry, d.close, d.pre_close, "
-                "       d.close / d.pre_close AS close_ratio, "
+                "       d.close / d.pre_close AS close_ratio, b.total_mv, "
                 "       CASE "
                 "         WHEN d.ts_code LIKE '30%%.SZ' THEN '创业板' "
                 "         WHEN d.ts_code LIKE '68%%.SH' THEN '科创板' "
@@ -5229,6 +5360,9 @@ def api_industry_heat_limit_up_down():
                 "FROM stock_daily_t d "
                 "LEFT JOIN stock_info_t s "
                 "  ON d.ts_code COLLATE utf8mb4_unicode_ci = s.ts_code COLLATE utf8mb4_unicode_ci "
+                "LEFT JOIN stock_daily_basic_info_t b "
+                "  ON d.ts_code COLLATE utf8mb4_unicode_ci = b.ts_code COLLATE utf8mb4_unicode_ci "
+                " AND d.trade_date = b.trade_date "
                 "WHERE d.trade_date = %s AND d.close > 0 AND d.pre_close > 0 "
                 "  AND (((d.ts_code LIKE '60%%.SH' OR d.ts_code LIKE '00%%.SZ') "
                 "        AND (d.close / d.pre_close > 1.09 OR d.close / d.pre_close < 0.91)) "
@@ -5248,6 +5382,9 @@ def api_industry_heat_limit_up_down():
                 'close': float(r['close']),
                 'pre_close': float(r['pre_close']),
                 'pct_chg': round((ratio - 1) * 100, 2),
+                # stock_daily_basic_info_t.total_mv 单位为万元，页面展示亿元
+                'total_mv': (round(float(r['total_mv']) / 10000, 2)
+                             if r['total_mv'] is not None else None),
             })
         up_count = sum(1 for r in rows if r['limit_type'] == '涨停')
         return jsonify({'trade_date': trade_date,

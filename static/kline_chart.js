@@ -431,7 +431,7 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
   // 叠加指数 MA5（key → {label, color, dates, ma5}），按个股首日收盘归一化后画在同一价格轴
   var indexOverlays = {};
   // 各指数固定使用一条独立隐藏纵轴，互不干扰、也不参与个股价格轴
-  var OVERLAY_AXIS = { szzs: 2, kc50: 3, zzqz: 4, cyb: 5 };
+  var OVERLAY_AXIS = { szzs: 2, kc50: 3, zzqz: 4, cyb: 5, cmp: 6 };
   // 起伏放大系数：独立轴会自动缩放，数值放大不会改变形态，
   // 因此把系数作用在叠加层高度上（基础占 1/3，×5 后接近满高），使波动更明显
   var OVERLAY_AMP = 5;
@@ -441,13 +441,14 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
   // （每条线一条隐藏轴，数据只占 K 线区顶部约 1/3），便于对比走势
   function overlaySeries(key) {
     var cfg = indexOverlays[key];
-    if (!cfg || !cfg.dates || !cfg.ma5) return null;
+    var vals = cfg && (cfg.values || cfg.ma5);     // values：任意标的（均线对比）；ma5：指数叠加
+    if (!cfg || !cfg.dates || !vals) return null;
     var opt = chart.getOption();
     var dates = (opt.xAxis && opt.xAxis[0] && opt.xAxis[0].data) || [];
     if (!dates.length) return null;
     var byDate = {};
     for (var i = 0; i < cfg.dates.length; i++) {
-      if (cfg.ma5[i] != null) byDate[cfg.dates[i]] = +cfg.ma5[i];
+      if (vals[i] != null) byDate[cfg.dates[i]] = +vals[i];
     }
     var data = [];
     dates.forEach(function (d) {
@@ -481,7 +482,7 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
     });
     var ys = chart.getOption().yAxis || [];
     var next = [ys[0] || {}, ys[1] || {}];
-    for (var ai = 2; ai <= 5; ai++) {
+    for (var ai = 2; ai <= 6; ai++) {
       var a = axes[ai];
       if (!a || !isFinite(a.min)) {
         next.push({ type: 'value', gridIndex: 0, show: false, min: 0, max: 1 });
@@ -555,6 +556,8 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
     else indexOverlays[key] = cfg;
     applyAll();
   };
+  // 指定叠加层是否正在展示（供【均线对比】按钮判断高亮/取消）
+  chart.__hasIndexOverlay = function (key) { return !!indexOverlays[key]; };
   // 浪形叠加：points = [{date, price, label}]（策略页传入，2浪日线 / 波浪理论）
   chart.__setWaveOverlay = function (points) {
     wavePoints = (points && points.length >= 2)
@@ -1775,6 +1778,16 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     saveSlopeLines();
     notifySlopeChange();
   };
+  // 清空全部斜率线：【测斜率】按钮再次点击时取消展示，并同步删除已保存的线段
+  chart.__clearSlopeLines = function () {
+    if (!slopeLines.length) return false;
+    slopeLines = [];
+    slopePreview = null;
+    renderSlopeLines();
+    saveSlopeLines();
+    notifySlopeChange();
+    return true;
+  };
   // 角度图整体显隐：【+测斜率】按钮再次点击时隐藏（数据保留，不删除）
   chart.__setSlopeVisible = function (on) {
     slopeVisible = !!on;
@@ -2015,13 +2028,24 @@ function openSlopeEditor(opts) {
   updateSchematic();
 }
 
-// 【+测斜率】按钮开关：卡片已展开 → 关闭卡片并取消角度图展示；
-// 未展开 → 显示角度图并打开测量卡片（已有斜率线数据不做删除）
+// 【+测斜率】按钮开关：已有斜率线（按钮黄框）→ 再次点击取消展示并删除斜率线，按钮复原；
+// 卡片已展开但还没斜率线 → 关闭卡片并取消角度示意；否则打开卡片开始测量
 function toggleSlopeEditor(opts) {
   opts = opts || {};
   var host = opts.host, chart = opts.chart;
   if (!host || !chart || !chart.__addSlopeLine) return;
   var card = host.querySelector('.kslope-card');
+  var lines = (chart.__slopeLines && chart.__slopeLines()) || [];
+  if (lines.length) {
+    if (card) {
+      var closeBtn = card.querySelector('.ksl-close');
+      if (closeBtn) closeBtn.click();
+      else if (card.parentNode) card.parentNode.removeChild(card);
+    }
+    if (chart.__hideSlopeAngle) chart.__hideSlopeAngle();
+    if (chart.__clearSlopeLines) chart.__clearSlopeLines();
+    return;
+  }
   if (card) {
     // 复用卡片关闭逻辑（解绑刷新回调、移除卡片、移除角度示意图层）
     var closeBtn = card.querySelector('.ksl-close');
@@ -2035,7 +2059,213 @@ function toggleSlopeEditor(opts) {
   openSlopeEditor(opts);
 }
 
+// ---- 均线对比卡片（叠加任意股票的 MA5 / MA30，粉色线） ----
+var MA_COMPARE_KEY = 'cmp';
+var MA_COMPARE_COLOR = '#ff4fa3';
+var MA_COMPARE_STYLE_ID = 'kline-ma-compare-style';
+function ensureMaCompareStyle() {
+  if (document.getElementById(MA_COMPARE_STYLE_ID)) return;
+  var st = document.createElement('style');
+  st.id = MA_COMPARE_STYLE_ID;
+  st.textContent =
+    '.kmc-card{position:absolute;top:10px;right:14px;z-index:20;width:300px;' +
+    'box-sizing:border-box;padding:10px 12px;border-radius:8px;' +
+    'background:#151b23;border:1px solid #2f3a48;color:#d6dee8;font-size:12px;' +
+    'box-shadow:0 8px 24px rgba(0,0,0,.55);}' +
+    '.kmc-card .kmc-head{display:flex;align-items:center;justify-content:space-between;' +
+    'margin-bottom:8px;font-size:13px;font-weight:600;color:#fff;}' +
+    '.kmc-card .kmc-close{background:none;border:none;color:#9aa4b2;font-size:18px;' +
+    'line-height:1;cursor:pointer;padding:0 2px;}' +
+    '.kmc-card .kmc-close:hover{color:#fff;}' +
+    '.kmc-card .kmc-row{display:flex;align-items:center;gap:6px;margin:6px 0;}' +
+    '.kmc-card .kmc-row label{color:#8b96a6;white-space:nowrap;}' +
+    '.kmc-card input[type=text],.kmc-card select{background:#0f141a;border:1px solid #33404f;' +
+    'border-radius:4px;color:#d6dee8;font-size:12px;padding:3px 6px;min-width:0;}' +
+    '.kmc-card .kmc-code{flex:1;}' +
+    '.kmc-card .kmc-ma{flex:0 0 auto;}' +
+    '.kmc-card .kmc-ok,.kmc-card .kmc-clear{flex:0 0 auto;white-space:nowrap;border:none;' +
+    'border-radius:4px;padding:4px 12px;cursor:pointer;font-size:12px;}' +
+    '.kmc-card .kmc-ok{background:#1a73e8;color:#fff;}' +
+    '.kmc-card .kmc-ok:hover{background:#2b82f6;}' +
+    '.kmc-card .kmc-clear{background:#243141;color:#c9d4e3;}' +
+    '.kmc-card .kmc-clear:hover{background:#2f3f52;}' +
+    '.kmc-card .kmc-tip{margin-top:2px;color:#7c8796;font-size:10.5px;line-height:1.4;min-height:15px;}' +
+    '.kmc-card .kmc-sug{display:none;max-height:158px;overflow-y:auto;margin:-2px 0 6px;' +
+    'border:1px solid #33404f;border-radius:4px;background:#0f141a;}' +
+    '.kmc-card .kmc-sug-item{display:flex;align-items:center;gap:6px;padding:3px 7px;cursor:pointer;}' +
+    '.kmc-card .kmc-sug-item:hover,.kmc-card .kmc-sug-item.active{background:#1f2b39;}' +
+    '.kmc-card .kmc-sug-name{flex:1;color:#d6dee8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+    '.kmc-card .kmc-sug-code{color:#7c8796;font-size:11px;}' +
+    '.kmc-card .kmc-sug-tag{color:#ffb02e;font-size:10px;border:1px solid #6b5420;' +
+    'border-radius:3px;padding:0 3px;line-height:14px;}';
+  document.head.appendChild(st);
+}
+
+// 打开【均线对比】卡片：host 为图表容器（.kline-modal-body），chart 为 ECharts 实例
+function openMaCompare(opts) {
+  opts = opts || {};
+  var host = opts.host, chart = opts.chart;
+  if (!host || !chart || !chart.__setIndexOverlay) return;
+  var onChange = typeof opts.onChange === 'function' ? opts.onChange : function () {};
+  ensureMaCompareStyle();
+  var old = host.querySelector('.kmc-card');
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+
+  var card = document.createElement('div');
+  card.className = 'kmc-card';
+  card.innerHTML =
+    '<div class="kmc-head"><span>均线对比</span>' +
+    '<button type="button" class="kmc-close" title="关闭">×</button></div>' +
+    '<div class="kmc-row"><label>标的</label>' +
+    '<input type="text" class="kmc-code" placeholder="股票/ETF 名称或代码，如 沪深300ETF / 510300"></div>' +
+    '<div class="kmc-sug"></div>' +
+    '<div class="kmc-row"><label>均线</label>' +
+    '<select class="kmc-ma"><option value="5" selected>MA5</option>' +
+    '<option value="30">MA30</option></select>' +
+    '<button type="button" class="kmc-ok">确定</button>' +
+    '<button type="button" class="kmc-clear">清除</button></div>' +
+    '<div class="kmc-tip"></div>';
+  host.appendChild(card);
+
+  var codeEl = card.querySelector('.kmc-code');
+  var maEl = card.querySelector('.kmc-ma');
+  var tipEl = card.querySelector('.kmc-tip');
+  var sugEl = card.querySelector('.kmc-sug');
+  var sugItems = [], activeIdx = -1, sugTimer = null, pickedCode = '';
+  function tip(text) { tipEl.textContent = text || ''; }
+  codeEl.focus();
+
+  // ---- 名称联想：输入股票/ETF 名称或代码时给出候选，点击或回车选中 ----
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function hideSug() { sugEl.style.display = 'none'; sugEl.innerHTML = ''; sugItems = []; activeIdx = -1; }
+  function renderSug(items) {
+    sugItems = items || [];
+    activeIdx = -1;
+    if (!sugItems.length) { hideSug(); return; }
+    sugEl.innerHTML = sugItems.map(function (it, i) {
+      return '<div class="kmc-sug-item" data-i="' + i + '">' +
+             '<span class="kmc-sug-name">' + escHtml(it.name) + '</span>' +
+             '<span class="kmc-sug-code">' + escHtml(it.ts_code) + '</span>' +
+             (it.kind === 'etf' ? '<span class="kmc-sug-tag">ETF</span>' : '') + '</div>';
+    }).join('');
+    sugEl.style.display = 'block';
+  }
+  function search(kw) {
+    fetch('/api/ma_compare_search?kw=' + encodeURIComponent(kw))
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (d && d.ok) renderSug(d.items); else hideSug(); })
+      .catch(function () { hideSug(); });
+  }
+  function pick(item) {
+    codeEl.value = item.name;
+    pickedCode = item.ts_code;
+    hideSug();
+    apply();
+  }
+
+  // 该股票与本图重叠的交易日数（无重叠则无法叠加，直接提示）
+  function overlapCount(dates) {
+    var rows = chart.__rows || [];
+    var has = {};
+    rows.forEach(function (r) { has[r.date] = 1; });
+    var n = 0;
+    (dates || []).forEach(function (d) { if (has[d]) n++; });
+    return n;
+  }
+  function apply() {
+    var kw = pickedCode || codeEl.value.trim();
+    var ma = maEl.value;
+    if (!kw) { tip('请输入股票/ETF 名称或代码'); return; }
+    tip('加载中…');
+    fetch('/api/stock_ma_overlay?code=' + encodeURIComponent(kw) + '&ma=' + encodeURIComponent(ma))
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d || !d.ok) { tip((d && d.error) || '未找到该股票'); return; }
+        if (chart.isDisposed && chart.isDisposed()) return;
+        var label = (d.stock_name || d.ts_code) + ' MA' + ma;
+        if (overlapCount(d.dates) < 2) { tip(label + ' 与当前K线无重叠交易日'); return; }
+        chart.__setIndexOverlay(MA_COMPARE_KEY, { label: label, color: MA_COMPARE_COLOR,
+                                                  dates: d.dates, values: d.values });
+        onChange(true);
+        tip('已叠加 ' + label + '（粉色），再次点【均线对比】可取消');
+      })
+      .catch(function () { tip('加载失败，请稍后重试'); });
+  }
+  card.querySelector('.kmc-ok').addEventListener('click', apply);
+  codeEl.addEventListener('input', function () {
+    pickedCode = '';                       // 手动改动后以输入内容为准
+    clearTimeout(sugTimer);
+    var kw = codeEl.value.trim();
+    if (!kw) { hideSug(); return; }
+    sugTimer = setTimeout(function () { search(kw); }, 180);
+  });
+  // mousedown 先于 blur 触发，避免候选框被提前关掉
+  sugEl.addEventListener('mousedown', function (e) {
+    var it = e.target.closest ? e.target.closest('.kmc-sug-item') : null;
+    if (!it) return;
+    e.preventDefault();
+    var item = sugItems[+it.getAttribute('data-i')];
+    if (item) pick(item);
+  });
+  codeEl.addEventListener('blur', function () { setTimeout(hideSug, 150); });
+  codeEl.addEventListener('keydown', function (e) {
+    if (sugEl.style.display === 'block' && sugItems.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeIdx = e.key === 'ArrowDown'
+          ? Math.min(activeIdx + 1, sugItems.length - 1)
+          : Math.max(activeIdx - 1, 0);
+        Array.prototype.forEach.call(sugEl.children, function (el, i) {
+          el.classList.toggle('active', i === activeIdx);
+        });
+        return;
+      }
+      if (e.key === 'Escape') { hideSug(); return; }
+      if (e.key === 'Enter' && activeIdx >= 0) {
+        e.preventDefault();
+        pick(sugItems[activeIdx]);
+        return;
+      }
+    }
+    if (e.key === 'Enter') apply();       // 未选候选时按输入内容直接查询
+  });
+  maEl.addEventListener('change', function () { if (codeEl.value.trim()) apply(); });
+  card.querySelector('.kmc-clear').addEventListener('click', function () {
+    chart.__setIndexOverlay(MA_COMPARE_KEY, null);
+    onChange(false);
+    tip('已清除对比线');
+  });
+  card.querySelector('.kmc-close').addEventListener('click', function () {
+    if (card.parentNode) card.parentNode.removeChild(card);
+  });
+}
+
+// 【均线对比】按钮开关：已有对比线 → 取消展示并收起卡片；无对比线 → 打开卡片
+function toggleMaCompare(opts) {
+  opts = opts || {};
+  var host = opts.host, chart = opts.chart;
+  if (!host || !chart || !chart.__setIndexOverlay) return;
+  var onChange = typeof opts.onChange === 'function' ? opts.onChange : function () {};
+  var card = host.querySelector('.kmc-card');
+  if (chart.__hasIndexOverlay && chart.__hasIndexOverlay(MA_COMPARE_KEY)) {
+    chart.__setIndexOverlay(MA_COMPARE_KEY, null);
+    if (card && card.parentNode) card.parentNode.removeChild(card);
+    onChange(false);
+    return;
+  }
+  if (card) {                      // 卡片已展开但还没有对比线：收起卡片
+    if (card.parentNode) card.parentNode.removeChild(card);
+    return;
+  }
+  openMaCompare({ host: host, chart: chart, onChange: onChange });
+}
+
 window.KlineChart = { render: renderInlineChart, isStrategyOn: readStrategyOn,
                       renderTitle: renderTitle, openSlopeEditor: openSlopeEditor,
-                      toggleSlopeEditor: toggleSlopeEditor };
+                      toggleSlopeEditor: toggleSlopeEditor,
+                      openMaCompare: openMaCompare, toggleMaCompare: toggleMaCompare };
 })();

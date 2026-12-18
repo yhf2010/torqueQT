@@ -106,33 +106,39 @@
   .kline-nav-next::before { border-left: 16px solid #fff; }
   .kline-nav:hover:not(:disabled) { opacity: 1; }
   .kline-nav:disabled { opacity: .25; cursor: not-allowed; }
-  .kline-nav-prev { left: max(6px, calc(50% - min(550px, 46vw) - 40px)); }
-  .kline-nav-next { right: max(6px, calc(50% - min(550px, 46vw) - 40px)); }
+  .kline-nav-prev { left: max(6px, calc(50% - min(590px, 48vw) - 40px)); }
+  .kline-nav-next { right: max(6px, calc(50% - min(590px, 48vw) - 40px)); }
   .kline-modal-card { position: relative; background: #0b0f14; border: 1px solid #2a323d;
                       border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.6);
-                      width: min(1100px, 92vw); height: min(660px, 84vh);
+                      width: min(1180px, 96vw); height: min(660px, 84vh);
                       display: flex; flex-direction: column; overflow: hidden;
                       animation: klinePop .18s ease-out; }
   @keyframes klinePop { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
-  .kline-modal-head { display: flex; align-items: center; justify-content: space-between;
-                      padding: 10px 14px; border-bottom: 1px solid #1e252f; }
-  .kline-modal-title { color: #e6e9ef; font-size: 14px; font-weight: 600; }
-  .kline-modal-close { background: none; border: none; color: #9aa4b2; font-size: 22px;
-                       line-height: 1; cursor: pointer; padding: 0 4px; }
+  .kline-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+                      padding: 10px 8px 10px 12px; border-bottom: 1px solid #1e252f; }
+  .kline-modal-title { color: #e6e9ef; font-size: 14px; font-weight: 600;
+                       flex: 0 1 auto; min-width: 0; white-space: nowrap;
+                       overflow: hidden; text-overflow: ellipsis; }
+  .kline-modal-close { background: none; border: none; color: #9aa4b2; font-size: 21px;
+                       line-height: 1; cursor: pointer; padding: 0 2px; }
   .kline-modal-close:hover { color: #fff; }
-  .kline-modal-actions { display: flex; align-items: center; gap: 10px; }
-  .kline-modal-sr { background: #1b2430; border: 1px solid #2f3a48; color: #c9d4e3; font-size: 12px;
-                    padding: 2px 8px; border-radius: 4px; cursor: pointer; line-height: 18px; }
+  /* 功能栏：按钮自适应放大并均分整行宽度（窄屏自动回落，避免裁切） */
+  .kline-modal-actions { display: flex; align-items: center; gap: 4px;
+                         flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap; }
+  .kline-modal-sr { background: #1b2430; border: 1px solid #2f3a48; color: #c9d4e3;
+                    font-size: clamp(10px, 1.1vw, 12px);
+                    padding: 3px 4px; border-radius: 4px; cursor: pointer; line-height: 16px;
+                    white-space: nowrap; text-align: center; flex: 1 1 auto; }
   .kline-modal-sr:hover { background: #243141; color: #fff; }
   .kline-modal-sr.added { color: #34c759; }
   /* 该股票有生效中的监控规则时，【+监控】按钮显示黄色边框 */
   #monitorAlertBtn.mon-active { border-color: #eab308; color: #eab308; }
   /* 叠加指数 MA5 按钮 */
-  .kline-idx-btn { font-size: 11px; padding: 2px 6px; }
+  .kline-idx-btn { font-size: clamp(9.5px, 1.05vw, 11.5px); padding: 3px 3px; }
   .kline-idx-btn.active { background: #243141; border-color: #4b5a6d; color: #fff;
                           box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
-  .kline-modal-fs { background: none; border: none; color: #9aa4b2; font-size: 17px;
-                    line-height: 1; cursor: pointer; padding: 0 4px; }
+  .kline-modal-fs { background: none; border: none; color: #9aa4b2; font-size: 16px;
+                    line-height: 1; cursor: pointer; padding: 0 2px; }
   .kline-modal-fs:hover { color: #fff; }
   /* 全屏态：卡片铺满视口 */
   .kline-modal-card.is-full { width: 100vw; height: 100vh; border-radius: 0; border: none; }
@@ -258,6 +264,7 @@
         <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="kc50" title="叠加科创50 MA5">科创50MA5</button>
         <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="zzqz" title="叠加中证全指 MA5">中证全指MA5</button>
         <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="cyb" title="叠加创业板指数 MA5">创业板MA5</button>
+        <button class="kline-modal-sr kline-idx-btn" type="button" id="maCompareBtn" title="叠加任意股票的 MA5 / MA30（粉色线）">均线对比</button>
         <button class="kline-modal-sr" type="button" id="addToPoolBtn" title="加入我的股票池">+我的股票池</button>
         <button class="kline-modal-sr" type="button" id="monitorAlertBtn" title="设置监控预警">+监控</button>
         <button class="kline-modal-sr" type="button" data-sr-add="res" title="新增压力线">+ 压力</button>
@@ -601,6 +608,22 @@ document.getElementById('slopeToolBtn').addEventListener('click', function () {
                                  lineApi: '/api/stock_sr_levels' });
 });
 
+// 【均线对比】按钮态：已叠加对比均线时黄框高亮，取消/关闭后还原
+function setMaCompareBtnState(on) {
+  const btn = document.getElementById('maCompareBtn');
+  if (!btn) return;
+  btn.style.borderColor = on ? '#eab308' : '';
+  btn.style.color = on ? '#eab308' : '';
+}
+// 【均线对比】：无对比线时打开卡片；已有对比线时再次点击取消展示
+document.getElementById('maCompareBtn').addEventListener('click', function () {
+  const code = _klineModalCode;
+  const chart = code ? _klineCharts[code] : null;
+  if (!code || !chart || !window.KlineChart || !KlineChart.toggleMaCompare) return;
+  KlineChart.toggleMaCompare({ host: klineModalBody, chart: chart,
+                               onChange: setMaCompareBtnState });
+});
+
 // 右上角：加入我的股票池
 document.getElementById('addToPoolBtn').addEventListener('click', function () {
   if (!_klineModalCode || !window.AddToPool) return;
@@ -658,6 +681,7 @@ function closeKlineModal(){
   // 新图表默认不展示中枢（实时计算，不记忆状态）
   var __zsb = document.getElementById('zhongshuToggleBtn');
   if (__zsb) __zsb.classList.remove('active');
+  setMaCompareBtnState(false);
   if (_klineModalCode && _klineCharts[_klineModalCode]) {
     _klineCharts[_klineModalCode].dispose();
     delete _klineCharts[_klineModalCode];
@@ -677,7 +701,11 @@ const _activeIndexes = {};
 const _indexCache = {};
 function _markIdxBtns(){
   klineModal.querySelectorAll('[data-index-overlay]').forEach(b => {
-    b.classList.toggle('active', !!_activeIndexes[b.getAttribute('data-index-overlay')]);
+    const on = !!_activeIndexes[b.getAttribute('data-index-overlay')];
+    b.classList.toggle('active', on);
+    // 已展示该指数 MA5 时黄框高亮，再次点击取消后还原
+    b.style.borderColor = on ? '#eab308' : '';
+    b.style.color = on ? '#eab308' : '';
   });
 }
 async function _applyIdx(key){

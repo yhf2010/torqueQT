@@ -222,6 +222,7 @@
           <th class="center">类型</th>
           <th class="left">所属板块</th>
           <th class="left sortable" onclick="sortLimitBy('industry')">行业<span class="arrow" id="limitIndustryArrow"></span></th>
+          <th>总市值(亿)</th>
           <th>收盘价</th>
           <th>前收盘价</th>
           <th class="sortable" onclick="sortLimitBy('pct_chg')">当日涨跌幅<span class="arrow" id="limitPctArrow"></span></th>
@@ -781,7 +782,7 @@ function loadDailyLimit() {
   }).catch(() => {
     _limitLoaded = false;
     document.getElementById('limitBody').innerHTML =
-      '<tr><td colspan="9" class="empty">加载失败，请刷新重试</td></tr>';
+      '<tr><td colspan="10" class="empty">加载失败，请刷新重试</td></tr>';
   });
 }
 
@@ -815,7 +816,7 @@ function renderDailyLimit() {
   const total = _limitRows.length;
   const body = document.getElementById('limitBody');
   if (!total) {
-    body.innerHTML = '<tr><td colspan="9" class="empty">当日无满足条件的涨/跌停股票</td></tr>';
+    body.innerHTML = '<tr><td colspan="10" class="empty">当日无满足条件的涨/跌停股票</td></tr>';
     document.getElementById('limitPager').innerHTML = '';
     return;
   }
@@ -835,6 +836,7 @@ function renderDailyLimit() {
       <td class="center ${cls}"><b>${esc(r.limit_type)}</b></td>
       <td class="left">${esc(r.board_name)}</td>
       <td class="left">${esc(r.industry || '-')}</td>
+      <td>${r.total_mv == null ? '-' : Number(r.total_mv).toFixed(2)}</td>
       <td>${Number(r.close).toFixed(2)}</td>
       <td>${Number(r.pre_close).toFixed(2)}</td>
       <td class="${cls}"><b>${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</b></td>

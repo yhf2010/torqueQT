@@ -24,6 +24,7 @@
     '        <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="kc50" title="叠加科创50 MA5">科创50MA5</button>' +
     '        <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="zzqz" title="叠加中证全指 MA5">中证全指MA5</button>' +
     '        <button class="kline-modal-sr kline-idx-btn" type="button" data-index-overlay="cyb" title="叠加创业板指数 MA5">创业板MA5</button>' +
+    '        <button class="kline-modal-sr kline-idx-btn" type="button" data-ma-compare="1" title="叠加任意股票的 MA5 / MA30（粉色线）">均线对比</button>' +
     '        <button class="kline-modal-sr kline-idx-btn" type="button" data-boll-toggle="1" title="布林线（20,2），开启后隐藏均线与压力/支撑/趋势线">BOLL</button>' +
     '        <button class="kline-modal-sr kline-idx-btn active" type="button" data-strategy-toggle="1" title="显示/隐藏策略命中标识">策略命中</button>' +
     '        <button class="kline-modal-sr" type="button" id="addToPoolBtn" title="加入我的股票池">+我的股票池</button>' +
@@ -151,6 +152,7 @@
     state.lineApi = '/api/stock_sr_levels';
     var bollBtn = q('[data-boll-toggle]');
     if (bollBtn) bollBtn.classList.remove('active');
+    applyMaCompareBtnState(false);
     hideTradeCard();
   }
 
@@ -166,7 +168,11 @@
   function markIndexButtons() {
     if (!modal) return;
     modal.querySelectorAll('[data-index-overlay]').forEach(function (b) {
-      b.classList.toggle('active', !!activeIndexes[b.getAttribute('data-index-overlay')]);
+      var on = !!activeIndexes[b.getAttribute('data-index-overlay')];
+      b.classList.toggle('active', on);
+      // 已展示该指数 MA5 时黄框高亮，再次点击取消后还原
+      b.style.borderColor = on ? '#eab308' : '';
+      b.style.color = on ? '#eab308' : '';
     });
   }
   async function applyIndex(key) {
@@ -686,6 +692,13 @@
     btn.style.borderColor = on ? '#eab308' : '';
     btn.style.color = on ? '#eab308' : '';
   }
+  // 【均线对比】按钮态：已叠加对比均线时黄框高亮，取消/关闭后还原
+  function applyMaCompareBtnState(on) {
+    var btn = modal && modal.querySelector('[data-ma-compare]');
+    if (!btn) return;
+    btn.style.borderColor = on ? '#eab308' : '';
+    btn.style.color = on ? '#eab308' : '';
+  }
   // 刷新【+监控】按钮：该股票存在生效中的监控规则时，按钮显示黄色边框
   function refreshMonitorBtn() {
     var btn = document.getElementById('monitorAlertBtn');
@@ -721,6 +734,14 @@
       // 叠加指数 MA5 开关
       var idxBtn = e.target.closest('[data-index-overlay]');
       if (idxBtn) { toggleIndex(idxBtn.getAttribute('data-index-overlay')); return; }
+      // 【均线对比】：无对比线时打开卡片；已有对比线时再次点击取消展示
+      if (e.target.closest('[data-ma-compare]')) {
+        var mcc = body && body._echart;
+        if (mcc && window.KlineChart && KlineChart.toggleMaCompare) {
+          KlineChart.toggleMaCompare({ host: body, chart: mcc, onChange: applyMaCompareBtnState });
+        }
+        return;
+      }
       // BOLL 布林线开关：开启时隐藏均线与压力/支撑/趋势线，再次点击恢复
       var bollBtn = e.target.closest('[data-boll-toggle]');
       if (bollBtn) {
