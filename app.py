@@ -3425,6 +3425,112 @@ def _holding_market_value(cur, account):
     return round(total, 2)
 
 
+@app.route('/api/market_pct_median')
+def api_market_pct_median():
+    """功能：我的股票池「市场统计分析」：统计全市场最近 N 个交易日涨跌幅的中位数。
+
+    方法：GET
+    参数：无
+    返回：JSON {ok, trade_date, windows:[{days, base_date, median, count}], holdings, error}
+
+    口径：涨跌幅 = 最新交易日收盘价 / N 个交易日前收盘价 - 1（%）；样本为两个交易日
+    都有收盘价且大于 0 的个股，取全市场个股涨跌幅的中位数（样本不足 30 只时返回 null）。
+    holdings 为当前账号持仓股票在同一批区间上的涨跌幅（pcts 以天数作键）。"""
+    account = session.get('account') or ''
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'ok': False, 'error': '数据库连接失败'}), 500
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT trade_date FROM stock_daily_t "
+                        "ORDER BY trade_date DESC LIMIT 221")
+            dates = [r['trade_date'] for r in cur.fetchall()]
+            if not dates:
+                return jsonify({'ok': False, 'error': '暂无行情数据'})
+            latest = dates[0]
+            all_windows = (5, 10, 20, 60, 120, 220)
+            # 历史不足 N 个交易日的周期单独标记，页面显示「数据不足」
+            windows = [(n, dates[n]) for n in all_windows if n < len(dates)]
+            missing = [n for n in all_windows if n >= len(dates)]
+            need_dates = [latest] + [d for _, d in windows]
+            placeholders = ','.join(['%s'] * len(need_dates))
+            cur.execute(f"SELECT trade_date, ts_code, close FROM stock_daily_t "
+                        f"WHERE trade_date IN ({placeholders}) AND close > 0",
+                        tuple(need_dates))
+            closes = {}
+            for r in cur.fetchall():
+                closes.setdefault(r['trade_date'], {})[r['ts_code']] = float(r['close'])
+
+            # 当前账号持仓（剩余股数 > 0），并补齐股票/ETF 名称与 ETF 收盘价
+            holdings = []
+            if account:
+                cur.execute(
+                    "SELECT ts_code, SUM(CASE WHEN trade_type='买入' THEN volume ELSE -volume END) AS qty "
+                    "FROM user_stock_trade_t WHERE account=%s GROUP BY ts_code HAVING qty > 0 "
+                    "ORDER BY qty DESC", (account,))
+                holdings = [(r['ts_code'], int(r['qty'] or 0)) for r in (cur.fetchall() or [])]
+            hold_names = {}
+            if holdings:
+                codes = [c for c, _ in holdings]
+                ph = ','.join(['%s'] * len(codes))
+                cur.execute(f"SELECT ts_code, stock_name FROM stock_info_t "
+                            f"WHERE ts_code IN ({ph})", tuple(codes))
+                for r in cur.fetchall() or []:
+                    hold_names[r['ts_code']] = r['stock_name']
+                rest = [c for c in codes if c not in hold_names]
+                if rest:
+                    ph2 = ','.join(['%s'] * len(rest))
+                    cur.execute(f"SELECT ts_code, csname FROM etf_basic_t "
+                                f"WHERE ts_code IN ({ph2})", tuple(rest))
+                    for r in cur.fetchall() or []:
+                        hold_names[r['ts_code']] = r['csname']
+                # 持仓中的 ETF 在 stock_daily_t 无数据，用 etf_daily_t 兜底
+                etf_codes = [c for c, _ in holdings
+                             if c not in closes.get(latest, {})]
+                if etf_codes:
+                    ph3 = ','.join(['%s'] * len(etf_codes))
+                    cur.execute(f"SELECT trade_date, ts_code, close FROM etf_daily_t "
+                                f"WHERE trade_date IN ({placeholders}) "
+                                f"AND ts_code IN ({ph3}) AND close > 0",
+                                tuple(need_dates) + tuple(etf_codes))
+                    for r in cur.fetchall() or []:
+                        closes.setdefault(r['trade_date'], {})[r['ts_code']] = float(r['close'])
+        base = closes.get(latest, {})
+        rows = []
+        for n, base_date in windows:
+            prev = closes.get(base_date, {})
+            pcts = sorted((c / prev[code] - 1) * 100
+                          for code, c in base.items()
+                          if prev.get(code) and prev[code] > 0)
+            m = len(pcts)
+            if m < 30:
+                rows.append({'days': n, 'base_date': base_date, 'median': None, 'count': m})
+                continue
+            med = pcts[m // 2] if m % 2 else (pcts[m // 2 - 1] + pcts[m // 2]) / 2
+            rows.append({'days': n, 'base_date': base_date,
+                         'median': round(med, 2), 'count': m})
+        for n in missing:
+            rows.append({'days': n, 'base_date': '', 'median': None, 'count': 0,
+                         'insufficient': True})
+        rows.sort(key=lambda r: r['days'])
+        # 持仓股票在各区间的涨跌幅（与全市场同口径）
+        hold_rows = []
+        for code, qty in holdings:
+            pcts = {}
+            for n, base_date in windows:
+                c1 = closes.get(latest, {}).get(code)
+                c0 = closes.get(base_date, {}).get(code)
+                pcts[str(n)] = (round((c1 / c0 - 1) * 100, 2)
+                                if (c1 and c0 and c0 > 0) else None)
+            hold_rows.append({'ts_code': code,
+                              'stock_name': hold_names.get(code, code),
+                              'qty': qty, 'pcts': pcts})
+        return jsonify({'ok': True, 'trade_date': latest, 'windows': rows,
+                        'holdings': hold_rows})
+    finally:
+        close_connection(conn)
+
+
 @app.route('/api/account_balance')
 def api_account_balance():
     """功能：当前登录账号的可用余额/浮动余额（浮动余额 = 可用余额 + 持仓市值）。
@@ -6158,6 +6264,7 @@ MONITOR_RULE_TYPES = {
     'price_break': '放量突破固定价格预警',
     'shrink_to_support': '股价缩量到达支撑位预警',
     'near_resistance': '股价接近压力位预警',
+    'ma5_slope_gt': 'MA5斜率角度预警',
 }
 
 _MONITOR_CODE_RE = re.compile(r'^\d{6}(\.(SH|SZ|BJ|CSI))?$', re.IGNORECASE)
@@ -6205,6 +6312,11 @@ def _monitor_build_rule(rule_type, raw_params):
         content = (f'缩量到达支撑位：收盘价<支撑位×(1+{pct:g}%) '
                    f'且成交量<前{n}日均量的{m:g}倍')
         return {'n': n, 'm': m, 'pct': pct}, content
+    if rule_type == 'ma5_slope_gt':
+        days = _monitor_pos_number(raw_params, 'days', '均线统计天数', integer=True)
+        deg = _monitor_pos_number(raw_params, 'deg', '斜率角度')
+        content = f'MA5斜率角度：近{days}个交易日MA5斜率>{deg:g}°'
+        return {'days': days, 'deg': deg}, content
     if rule_type == 'near_resistance':
         pct = _monitor_pos_number(raw_params, 'pct', '距压力位幅度')
         return {'pct': pct}, f'股价接近压力位：收盘价距压力位不超过{pct:g}%'

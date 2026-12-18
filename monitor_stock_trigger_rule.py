@@ -13,6 +13,8 @@
   - price_break     ：放量突破固定价格（收盘价>设定价格 且 涨幅>设定涨幅）
   - shrink_to_support：缩量到达支撑位（收盘价<支撑位×(1+X%)，仅设上限不限制下限；且 成交量<前N日均量的M倍）
   - near_resistance  ：股价接近压力位（收盘价≤压力位 且 距压力位不超过X%）
+  - ma5_slope_gt     ：MA5 斜率角度（近N个交易日 MA5 起止夹角>X°；夹角口径与 K 线「测斜率」一致：
+                       tanθ = 日均涨跌幅%）
 
 用法：
   python3 monitor_stock_trigger_rule.py            # 使用全市场最新交易日
@@ -20,6 +22,7 @@
 """
 
 import json
+import math
 import sys
 from datetime import datetime
 
@@ -33,6 +36,7 @@ RULE_TYPE_NAMES = {
     'price_break': '放量突破固定价格',
     'shrink_to_support': '股价缩量到达支撑位',
     'near_resistance': '股价接近压力位',
+    'ma5_slope_gt': 'MA5斜率角度',
 }
 
 
@@ -268,6 +272,26 @@ def evaluate_rule(rule, rows, resistance, support, trade_date):
                       f'，满足 收盘<支撑位×(1+{pct_band:g}%)={upper:.2f}，'
                       f'成交量{vol / avg_vol:.2f}倍<{m:g}倍')
 
+    if rule_type == 'ma5_slope_gt':
+        days = int(params.get('days') or 0)
+        deg = float(params.get('deg') or 0)
+        if days <= 0 or deg <= 0 or len(rows) < days + 5:
+            return False, ''
+        closes = [r.get('close') for r in rows]      # rows[0] 为最新交易日，由近到远
+        if any(c is None for c in closes[:days + 5]):
+            return False, ''
+        mas = []                                    # ma[0] 最新，ma[days] 为 days 个交易日前
+        for i in range(days + 1):
+            mas.append(sum(closes[i:i + 5]) / 5.0)
+        v_start, v_end = mas[days], mas[0]
+        if not v_start or v_start <= 0:
+            return False, ''
+        angle = math.degrees(math.atan((v_end / v_start - 1) * 100 / days))
+        if angle <= deg:
+            return False, ''
+        return True, (f'MA5近{days}个交易日斜率{angle:.2f}°>{deg:g}°'
+                      f'（MA5 {v_start:.2f}→{v_end:.2f}，日均{(v_end / v_start - 1) * 100 / days:.2f}%）')
+
     return False, ''
 
 
@@ -310,6 +334,8 @@ def main():
                 limit = max(int(params.get('n') or 0), 0) + 1 if rule.get('rule_type') in (
                     'break_resistance', 'break_support', 'shrink_to_support',
                     'volume_surge') else 1
+                if rule.get('rule_type') == 'ma5_slope_gt':   # 需要 N+5 根日线算 MA5 起止值
+                    limit = max(int(params.get('days') or 0), 0) + 5
                 rows = load_recent_rows(cur, rule['ts_code'], target, max(limit, 2))
                 resistance, support = load_latest_levels(cur, rule['ts_code'])
                 hit, detail = evaluate_rule(rule, rows, resistance, support, target)

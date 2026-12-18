@@ -38,6 +38,19 @@
   .page-tabs a { cursor: pointer; }
   .tab-panel { padding-top: 14px; }
   .trade-note { font-size: 12px; color: #888; }
+  /* 市场统计分析：与大盘指标概览一致的核心指标卡片 */
+  .stats-kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .stats-kpi .kpi-card { border: 1px solid #d9dee6; border-radius: 8px; padding: 14px;
+                         text-align: center; background: #fcfdff; }
+  .stats-kpi .kpi-card .kpi-label { display: block; color: #5a6472; font-size: 12px; }
+  .stats-kpi .kpi-card b { display: block; font-size: 22px; margin: 4px 0 2px; color: #333; }
+  .stats-kpi .kpi-card b.pos { color: #d93025; }
+  .stats-kpi .kpi-card b.neg { color: #0f9d58; }
+  .stats-kpi .kpi-card .kpi-sub { color: #8a93a1; font-size: 11.5px; margin-top: 4px; }
+  @media (max-width: 1100px) { .stats-kpi { grid-template-columns: repeat(3, 1fr); } }
+  .stats-sub { margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: #333; }
+  .stats-sub .cnt { font-size: 12px; color: #888; font-weight: 400; margin-left: 6px; }
+  #statsArea .code { color: #888; font-size: 11.5px; margin-left: 6px; }
   .profit-up { color: #d93025; font-weight: 600; }
   .profit-down { color: #0f9d58; font-weight: 600; }
   .bal-chip { background: #fdecec; border: 1px solid #f5c2c2; color: #d93025; border-radius: 6px;
@@ -180,6 +193,7 @@
   <a href="javascript:void(0)" class="active" data-tab="pool">我的股票池</a>
   <a href="javascript:void(0)" data-tab="trade">我的交易</a>
   <a href="javascript:void(0)" data-tab="profit">收益分析</a>
+  <a href="javascript:void(0)" data-tab="stats">市场统计分析</a>
 </div>
 
 <div class="tab-panel" id="panelPool">
@@ -221,6 +235,17 @@
   </div>
   <div id="tradeArea">
     <div class="empty"><div class="icon">⏳</div><p>加载模拟交易…</p></div>
+  </div>
+</div>
+
+<div class="tab-panel" id="panelStats" style="display:none;">
+  <div class="bar">
+    <span id="statsAsOf">—</span>
+    <button onclick="loadMarketStats(true)">刷新</button>
+    <span class="trade-note">口径：全市场个股，涨跌幅 = 最新收盘价 / N 个交易日前收盘价 − 1，取<b class="pos">全市场个股涨跌幅的中位数</b></span>
+  </div>
+  <div id="statsArea">
+    <div class="empty"><div class="icon">📊</div><p>加载市场中位数统计…</p></div>
   </div>
 </div>
 
@@ -821,11 +846,77 @@ function switchTab(name) {
   document.getElementById('panelPool').style.display = name === 'pool' ? '' : 'none';
   document.getElementById('panelTrade').style.display = name === 'trade' ? '' : 'none';
   document.getElementById('panelProfit').style.display = name === 'profit' ? '' : 'none';
+  document.getElementById('panelStats').style.display = name === 'stats' ? '' : 'none';
   if (name === 'trade') { loadBalance(); if (!_tradeLoaded) loadTrades(); }
   if (name === 'profit') {
     if (!_curveLoaded) loadProfitCurve();
     if (!_profitLoaded) loadProfit();
   }
+  if (name === 'stats') loadMarketStats();
+}
+
+// ---- 市场统计分析：全市场最近 N 个交易日涨跌幅中位数 ----
+let _statsLoaded = false;
+function loadMarketStats(force) {
+  if (_statsLoaded && !force) return;
+  const asOf = document.getElementById('statsAsOf');
+  const area = document.getElementById('statsArea');
+  fetch('/api/market_pct_median').then(r => r.json()).then(d => {
+    if (!d || !d.ok) {
+      asOf.textContent = '—';
+      area.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>'
+        + ((d && d.error) || '加载失败，请刷新重试') + '</p></div>';
+      return;
+    }
+    _statsLoaded = true;
+    asOf.textContent = '最新交易日 ' + fmtDateOpt(d.trade_date);
+    area.innerHTML = '<div class="stats-kpi">'
+      + (d.windows || []).map(w => {
+          const cls = w.median == null ? '' : (w.median >= 0 ? 'pos' : 'neg');
+          const val = w.median == null ? (w.insufficient ? '数据不足' : '—')
+            : (w.median >= 0 ? '+' : '') + Number(w.median).toFixed(2) + '%';
+          const sub = (w.base_date ? '起始 ' + fmtDateOpt(w.base_date) : '')
+            + (w.count ? ' · 样本 ' + w.count + ' 只' : '');
+          return '<div class="kpi-card">'
+            + '<span class="kpi-label">近 ' + w.days + ' 个交易日</span>'
+            + '<b class="' + cls + '">' + val + '</b>'
+            + '<div class="kpi-sub">' + sub + '</div>'
+            + '</div>';
+        }).join('')
+      + '</div>'
+      + renderHoldingsStats(d);
+  }).catch(() => {
+    _statsLoaded = false;
+    asOf.textContent = '—';
+    area.innerHTML = '<div class="empty"><div class="icon">⚠️</div><p>加载失败，请刷新重试</p></div>';
+  });
+}
+
+// 账户持仓股票在各统计区间上的涨跌幅（与全市场中位数同口径）
+function renderHoldingsStats(d) {
+  const days = (d.windows || []).map(w => w.days);
+  const rows = d.holdings || [];
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  if (!rows.length) {
+    return '<h3 class="stats-sub">账户持仓涨跌幅</h3>'
+      + '<div class="empty" style="padding:24px 0">当前账户无持仓股票</div>';
+  }
+  return '<h3 class="stats-sub">账户持仓涨跌幅 <span class="cnt">共 ' + rows.length + ' 只</span></h3>'
+    + '<table><thead><tr><th class="left">股票</th>'
+    + days.map(n => '<th>近 ' + n + ' 日</th>').join('')
+    + '</tr></thead><tbody>'
+    + rows.map(h => '<tr><td class="left">' + esc(h.stock_name)
+        + '<span class="code">' + esc(h.ts_code) + '</span></td>'
+        + days.map(n => {
+            const v = (h.pcts || {})[n];
+            if (v == null) return '<td class="null">—</td>';
+            const cls = v > 0 ? 'pos' : (v < 0 ? 'neg' : '');
+            return '<td class="' + cls + '"><b>' + (v > 0 ? '+' : '')
+              + Number(v).toFixed(2) + '%</b></td>';
+          }).join('')
+        + '</tr>').join('')
+    + '</tbody></table>';
 }
 
 // ---- 账户余额（可用余额 / 浮动余额） ----
