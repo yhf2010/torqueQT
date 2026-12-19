@@ -71,13 +71,14 @@ SELECT_STOCKS_SQL = """
 
 # 批量加入股票池：buy_price 取入选日收盘价，已存在则更新
 INSERT_STOCK_SQL = """
-    INSERT INTO my_stock_t (account, ts_code, stock_name, selected_date, buy_price, strategy_name)
-    VALUES (%s, %s, %s, %s, %s, %s)
+    INSERT INTO my_stock_t (account, ts_code, stock_name, selected_date, buy_price, strategy_name, tag)
+    VALUES (%s, %s, %s, %s, %s, %s, %s)
     ON DUPLICATE KEY UPDATE
       stock_name = VALUES(stock_name),
       selected_date = VALUES(selected_date),
       buy_price = VALUES(buy_price),
       strategy_name = VALUES(strategy_name),
+      tag = IF(VALUES(tag) = '', tag, VALUES(tag)),
       update_time = CURRENT_TIMESTAMP
 """
 
@@ -200,12 +201,14 @@ def add_to_my_stocks(account, stocks):
                     continue
                 stock_name = (s.get('stock_name') or '').strip() or None
                 strategy_name = (s.get('strategy_name') or '').strip() or None
+                tag = (s.get('tag') or '').strip()
                 # 查入选日收盘价作为买入价
                 cursor.execute(BASE_CLOSE_SQL, (ts_code, selected_date))
                 close_row = cursor.fetchone()
                 buy_price = float(close_row['close']) if close_row and close_row['close'] else None
                 cursor.execute(INSERT_STOCK_SQL,
-                               (account, ts_code, stock_name, selected_date, buy_price, strategy_name))
+                               (account, ts_code, stock_name, selected_date, buy_price,
+                                strategy_name, tag))
                 count += 1
             conn.commit()
         return {'ok': True, 'count': count}

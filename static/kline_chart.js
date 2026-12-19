@@ -1097,7 +1097,23 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     });
   })();
 
-  // 左上角基础指标：总市值 / 股东人数 / TTM PE
+  // 近 N 个交易日涨跌幅（最新收盘 vs N 个交易日前收盘），追加在总市值指标行
+  function recentPctText(n) {
+    const closes = [];
+    for (let i = rows.length - 1; i >= 0 && closes.length <= n; i--) {
+      const c = rows[i].ohlc && rows[i].ohlc[1];
+      if (c != null && isFinite(c) && c > 0) closes.push(+c);
+    }
+    if (closes.length < n + 1) return '　　{yflat|近' + n + '日 —}';
+    const base = closes[n], last = closes[0];
+    if (!(base > 0)) return '　　{yflat|近' + n + '日 —}';
+    const p = (last / base - 1) * 100;
+    const up = p >= 0;
+    return '　　{' + (up ? 'yup' : 'ydown') + '|近' + n + '日' +
+           (up ? '涨幅 ' : '跌幅 ') + Math.abs(p).toFixed(2) + '%}';
+  }
+
+  // 左上角基础指标：总市值 / 股东人数 / TTM PE / 近5日与近10日涨跌幅
   const basicTxt = (function () {
     const b = basic || {};
     const mv = (b.total_mv_yi != null) ? Number(b.total_mv_yi).toFixed(2) + '亿元' : '—';
@@ -1106,7 +1122,8 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
       ? (Number(b.holder_num) >= 10000 ? (Number(b.holder_num) / 10000).toFixed(2) + '万'
                                        : String(Number(b.holder_num)))
       : '—';
-    return '总市值 ' + mv + '　股东人数 ' + hn + '　TTM PE ' + pe;
+    return '总市值 ' + mv + '　股东人数 ' + hn + '　TTM PE ' + pe +
+           recentPctText(5) + recentPctText(10);
   })();
 
   // 近一年涨跌幅（后端 basic.year_pct：最近收盘 vs 220 个交易日前收盘）
@@ -1205,7 +1222,21 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
            '　　{bmid|BOLL中轨: ' + f(bollLast(boll.mid)) + '}' +
            '　　{blow|BOLL下轨: ' + f(bollLast(boll.lower)) + '}';
   };
-  const titleText = () => {
+  // 指标行富文本配色（字号随自适应结果变化，见 titleRich）
+  const TITLE_RICH_COLORS = {
+    ma5: '#ffffff', ma30: '#f5c542', bup: '#e11d48', bmid: '#f5a623',
+    blow: '#2f81f7', up: '#d93025', down: '#0f9d58', yup: '#d93025',
+    ydown: '#0f9d58', yflat: '#9aa4b2', resDist: '#e11d48', supDist: '#2f81f7'
+  };
+  const titleRich = (fs) => {
+    const rich = {};
+    Object.keys(TITLE_RICH_COLORS).forEach(k => {
+      rich[k] = { color: TITLE_RICH_COLORS[k], fontSize: fs };
+    });
+    return rich;
+  };
+
+  const titleRaw = () => {
     const rangeStat = calcRangeStat();
     return basicTxt +
            '　　{ma5|MA5: ' + maValText(ma5) + '}　　{ma30|MA30: ' + maValText(ma30) + '}' +
@@ -1216,11 +1247,42 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
            srDistText();
   };
 
-  // 压力/支撑线增删或拖动后刷新标题（距压力位/距支撑位随之变化）
-  function refreshTitle() {
-    if (chart.isDisposed && chart.isDisposed()) return;
-    chart.setOption({ title: { text: titleText() } });
+  // 指标行自适应：先压缩指标间距（双全角→单全角→半角→无），仍超宽再逐级缩小字号，
+  // 使所有指标刚好铺满整行且不溢出 K 线图
+  function fitTitle() {
+    const raw = titleRaw();
+    const avail = Math.max(320,
+      ((chart.getWidth && chart.getWidth()) || container.clientWidth || 800) - 34);
+    const ctx = (fitTitle._ctx ||
+      (fitTitle._ctx = document.createElement('canvas').getContext('2d')));
+    const plain = (t) => t.replace(/\{[^|{}]+\|([^}]*)\}/g, '$1');   // 去掉富文本标记后测宽
+    const seps = ['　　', '　', ' ', ''];
+    const sizes = [12, 11.5, 11, 10.5, 10];
+    for (let s = 0; s < sizes.length; s++) {
+      ctx.font = sizes[s] + 'px sans-serif';
+      for (let i = 0; i < seps.length; i++) {
+        const t = raw.split('　　').join(seps[i]);
+        if (ctx.measureText(plain(t)).width <= avail) return { text: t, fs: sizes[s] };
+      }
+    }
+    return { text: raw.split('　　').join(''), fs: sizes[sizes.length - 1] };
   }
+
+  function titleOpt() {
+    const f = fitTitle();
+    return { text: f.text, left: 10, top: 4,
+             textStyle: { fontSize: f.fs, color: '#9aa4b2', rich: titleRich(f.fs) } };
+  }
+
+  const titleText = () => fitTitle().text;
+
+  function applyTitle() {
+    if (chart.isDisposed && chart.isDisposed()) return;
+    chart.setOption({ title: titleOpt() });
+  }
+
+  // 压力/支撑线增删或拖动后刷新标题（距压力位/距支撑位随之变化）
+  function refreshTitle() { applyTitle(); }
 
   // 压力/支撑线初始数据（BOLL 模式切换时用于恢复）
   const markLineData = (function () {
@@ -1252,20 +1314,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
   chart.setOption({
     animation: false,
     backgroundColor: '#000',
-    title: { text: titleText(), left: 10, top: 4,
-             textStyle: { fontSize: 12, color: '#9aa4b2',
-                          rich: { ma5: { color: '#ffffff', fontSize: 12 },
-                                  ma30: { color: '#f5c542', fontSize: 12 },
-                                  bup: { color: '#e11d48', fontSize: 12 },
-                                  bmid: { color: '#f5a623', fontSize: 12 },
-                                  blow: { color: '#2f81f7', fontSize: 12 },
-                                  up: { color: '#d93025', fontSize: 12 },
-                                  down: { color: '#0f9d58', fontSize: 12 },
-                                  yup: { color: '#d93025', fontSize: 12 },
-                                  ydown: { color: '#0f9d58', fontSize: 12 },
-                                  yflat: { color: '#9aa4b2', fontSize: 12 },
-                                  resDist: { color: '#e11d48', fontSize: 12 },
-                                  supDist: { color: '#2f81f7', fontSize: 12 } } } },
+    title: titleOpt(),
     grid: [
       // K线区高度在 55% 基础上增加 50px，使K线区与成交量区之间的分隔线累计下移 50px
       // （窗口过矮时保留至少 8px 间距，避免与成交量区重叠）
@@ -1355,12 +1404,12 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     const i = (typeof info.value === 'number') ? info.value : dates.indexOf(info.value);
     if (i == null || i < 0 || i >= ma5.length || i === maIdx) return;
     maIdx = i;
-    chart.setOption({ title: { text: titleText() } });
+    chart.setOption({ title: titleOpt() });
   });
   chart.getZr().on('globalout', function () {
     if (maIdx === ma5.length - 1) return;
     maIdx = ma5.length - 1;
-    chart.setOption({ title: { text: titleText() } });
+    chart.setOption({ title: titleOpt() });
   });
   // 最高/最低点标签上下文：提供当前锚点，拖动落点后更新区间涨跌幅
   const extremeCtx = {
@@ -1374,7 +1423,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     onMove: function (key, idx) {
       if (!rows[idx] || extreme[key] === idx) return;
       extreme[key] = idx;
-      chart.setOption({ title: { text: titleText() } });
+      chart.setOption({ title: titleOpt() });
     }
   };
   // 运行时追加未来交易日槽位（首次点击【+预测画线】时调用）
@@ -1390,7 +1439,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
     ma5: ma5, ma30: ma30, markLineData: markLineData, boll: boll,
     onToggle: function (on) {
       bollOn = on;
-      chart.setOption({ title: { text: titleText() } });
+      chart.setOption({ title: titleOpt() });
     }
   }, extremeCtx);
   // 窗口缩放时重绘，并重建压力/支撑抓取带与趋势线手柄
