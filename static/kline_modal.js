@@ -11,6 +11,17 @@
 (function () {
   'use strict';
 
+  // 【+ 压力】/【+ 支撑】按钮态：图上存在该类型的线时按钮框变黄，线全部删除后恢复原色
+  function syncSrButtons(chart) {
+    var btns = document.querySelectorAll('.kline-modal-card [data-sr-add]');
+    for (var i = 0; i < btns.length; i++) {
+      var kind = btns[i].getAttribute('data-sr-add');
+      var on = !!(chart && chart.__srCount && chart.__srCount(kind) > 0);
+      btns[i].style.borderColor = on ? '#eab308' : '';
+      btns[i].style.color = on ? '#eab308' : '';
+    }
+  }
+
   var MODAL_HTML =
     '<div class="kline-modal" id="klineModal">' +
     '  <div class="kline-modal-mask" data-close-kline></div>' +
@@ -266,6 +277,9 @@
       // 点击某日K线：弹出买卖记录卡片
       var inst = body._echart;
       if (inst) {
+        // 压力/支撑线增删后同步按钮高亮
+        inst.__srChanged = function () { syncSrButtons(inst); };
+        syncSrButtons(inst);
         // 均线斜率线：写入数据库中的斜率线（无数据时不显示任何线）
         if (inst.__setSlopeLines) {
           inst.__setSlopeLines((sr && sr.slope_lines) || [],
@@ -796,6 +810,7 @@
       var addBtn = e.target.closest('[data-sr-add]');
       if (addBtn) {
         if (chart && chart.__srAdd) chart.__srAdd(addBtn.getAttribute('data-sr-add'));
+        syncSrButtons(chart);
       }
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });

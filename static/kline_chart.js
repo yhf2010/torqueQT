@@ -28,6 +28,10 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
   });
 
   function axis() { return chart.getModel().getComponent('yAxis', 0).axis; }
+  // 指标行刷新（refreshTitle 定义在 renderInlineChart 内，通过 chart.__refreshTitle 暴露）
+  function refreshT() {
+    if (typeof chart.__refreshTitle === 'function') chart.__refreshTitle();
+  }
   function gridRect() {
     var g = chart.getModel().getComponent('grid', 0);
     return (g && g.coordinateSystem && g.coordinateSystem.getRect) ? g.coordinateSystem.getRect() : null;
@@ -59,7 +63,7 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
       position: kind === 'res' ? 'insideEndTop' : 'insideEndBottom'
     };
     chart.setOption({ series: [{ markLine: { symbol: ['none', 'none'], data: data } }] });
-    refreshTitle();
+    refreshT();
   }
   function setWidth(dataIdx, w) {
     var data = markData();
@@ -347,10 +351,23 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
                   s0: trends[idx].s.slice(), e0: trends[idx].e.slice() };
   });
 
+  // 图上某类型（res 压力 / sup 支撑）的线条数量
+  function srCount(kind) {
+    var n = 0;
+    (markData() || []).forEach(function (d) { if (kindOf(d) === kind) n++; });
+    return n;
+  }
+
   // 新增一条压力/支撑线（默认放在最近收盘价上下 5%）
+  // 已有该类型的线时，再次点击则删除该类型全部线并恢复按钮原色
   function addLine(kind) {
     var data = markData();
     if (!data) return;
+    if (srCount(kind) > 0) {
+      applyMarkData(data.filter(function (d) { return kindOf(d) !== kind; }));
+      build();
+      return;
+    }
     var opt = chart.getOption();
     var kd = (opt.series && opt.series[seriesIdx || 0] && opt.series[seriesIdx || 0].data) || [];
     var last = kd.length ? kd[kd.length - 1] : null;
@@ -399,11 +416,13 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
       return c;
     });
     chart.setOption({ series: series }, { replaceMerge: ['series'] });
-    refreshTitle();
+    refreshT();
+    if (chart.__srChanged) { try { chart.__srChanged(); } catch (e) {} }
   }
 
   chart.__srAdd = addLine;
   chart.__srRemove = removeLine;
+  chart.__srCount = srCount;
 
   // ---- 趋势线（斜线段）：新增 / 删除 / 读取 ----
   // 用独立的 line 系列绘制，避免 markLine 斜线段在 ECharts 5.5 中的兼容问题
@@ -1283,6 +1302,7 @@ function renderInlineChart(container, klines, vols, amounts, marks, code, stockN
 
   // 压力/支撑线增删或拖动后刷新标题（距压力位/距支撑位随之变化）
   function refreshTitle() { applyTitle(); }
+  chart.__refreshTitle = applyTitle;
 
   // 压力/支撑线初始数据（BOLL 模式切换时用于恢复）
   const markLineData = (function () {

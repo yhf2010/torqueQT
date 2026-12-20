@@ -831,7 +831,12 @@ function renderKlineChart(domId, d, code, srLevels){
   if(!klines.length) return;
   KlineChart.render(el, klines, (d.vols || []).slice(-400), (d.amounts || []).slice(-400),
                     d.marks || [], code, d.stock_name || code, srLevels, d.basic);
-  if(el._echart) _klineCharts[code] = el._echart;
+  if(el._echart){
+    _klineCharts[code] = el._echart;
+    // 压力/支撑线增删后同步按钮高亮
+    el._echart.__srChanged = function () { if (typeof syncSrBtns === 'function') syncSrBtns(el._echart); };
+    if (typeof syncSrBtns === 'function') syncSrBtns(el._echart);
+  }
 }
 
 // ---------- 进度条 ----------
@@ -1022,6 +1027,16 @@ doQuery();
     var el = b.firstElementChild;
     return (el && window.echarts) ? echarts.getInstanceByDom(el) : null;
   }
+  // 压力/支撑按钮态：图上存在该类型线时按钮框变黄，线全部删除后恢复原色
+  function syncSrBtns(inst) {
+    var btns = modal.querySelectorAll('[data-sr-add]');
+    for (var i = 0; i < btns.length; i++) {
+      var kind = btns[i].getAttribute('data-sr-add');
+      var on = !!(inst && inst.__srCount && inst.__srCount(kind) > 0);
+      btns[i].style.borderColor = on ? '#eab308' : '';
+      btns[i].style.color = on ? '#eab308' : '';
+    }
+  }
   modal.addEventListener('click', function (e) {
     var inst = activeChart();
     if (e.target.closest('[data-trend-add]')) {
@@ -1044,6 +1059,7 @@ doQuery();
     var btn = e.target.closest('[data-sr-add]');
     if (!btn) return;
     if (inst && inst.__srAdd) inst.__srAdd(btn.getAttribute('data-sr-add'));
+    syncSrBtns(inst);
   });
 })();
 </script>
