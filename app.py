@@ -332,6 +332,16 @@ def etf_page():
     return send_from_directory(PAGE_DIR, 'ETF专区.html')
 
 
+@app.route('/notes')
+def notes_page():
+    """功能：学习天地：展示股市投资经验笔记。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/股市投资经验笔记.html"""
+    return send_from_directory(PAGE_DIR, '股市投资经验笔记.html')
+
+
 @app.route('/api/etf_data')
 def api_etf_data():
     """功能：返回 ETF 基础信息 + 最新交易日日线行情，支持按交易所/分类/管理人/名称筛选。
