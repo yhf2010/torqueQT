@@ -1505,6 +1505,74 @@ def api_market_overview_metrics():
         return jsonify(json.load(f))
 
 
+# 大盘指标概览头部外部指标：tushare 实时拉取（带 10 分钟缓存，避免频繁请求）
+_TS_TOKEN = '228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3'
+_RATE_FX_CACHE = {'ts': 0.0, 'data': None}
+
+
+@app.route('/api/market_overview_rate_fx')
+def api_market_overview_rate_fx():
+    """功能：返回大盘指标概览头部新增的两个指标：美国10年期国债收益率、人民币兑美元汇率。
+
+    方法：GET
+    参数：无
+    返回：JSON {ok, us10y:{value, prev, date}, usdcny:{value, prev, date}} 或 {error}
+
+    数据来源：tushare
+        - us_tycr  美国国债收益率曲线利率（doc_id=222），取 y10 列
+        - fx_daily 外汇日线行情（doc_id=517），取 USDCNH.FXCM 的买卖中间价
+    结果缓存 10 分钟。"""
+    now = time.time()
+    if _RATE_FX_CACHE['data'] and now - _RATE_FX_CACHE['ts'] < 600:
+        return jsonify(_RATE_FX_CACHE['data'])
+
+    try:
+        import tushare as ts
+        pro = ts.pro_api(_TS_TOKEN)
+    except Exception as e:
+        return jsonify({'error': f'tushare 不可用：{e}'}), 500
+
+    end = datetime.now().strftime('%Y%m%d')
+    start = (datetime.now() - timedelta(days=15)).strftime('%Y%m%d')
+    out = {'ok': True}
+    warnings = []
+
+    try:
+        ty = pro.us_tycr(start_date=start, end_date=end)
+        if ty is not None and len(ty):
+            ty = ty.sort_values('date', ascending=False).dropna(subset=['y10'])
+        if ty is not None and len(ty):
+            out['us10y'] = {
+                'value': round(float(ty.iloc[0]['y10']), 2),
+                'prev': round(float(ty.iloc[1]['y10']), 2) if len(ty) > 1 else None,
+                'date': str(ty.iloc[0]['date']),
+            }
+    except Exception as e:
+        warnings.append(f'美国国债收益率获取失败：{e}')
+
+    try:
+        fx = pro.fx_daily(ts_code='USDCNH.FXCM', start_date=start, end_date=end)
+        if fx is not None and len(fx):
+            fx = fx.sort_values('trade_date', ascending=False).dropna(subset=['bid_close', 'ask_close'])
+            mid = (fx['bid_close'].astype(float) + fx['ask_close'].astype(float)) / 2
+            out['usdcny'] = {
+                'value': round(float(mid.iloc[0]), 4),
+                'prev': round(float(mid.iloc[1]), 4) if len(mid) > 1 else None,
+                'date': str(fx.iloc[0]['trade_date']),
+            }
+    except Exception as e:
+        warnings.append(f'汇率获取失败：{e}')
+
+    if 'us10y' not in out and 'usdcny' not in out:
+        return jsonify({'error': '；'.join(warnings) or 'tushare 返回空数据'}), 502
+    if warnings:
+        out['warnings'] = warnings
+
+    _RATE_FX_CACHE['ts'] = now
+    _RATE_FX_CACHE['data'] = out
+    return jsonify(out)
+
+
 @app.route('/api/market_overview_charts')
 def api_market_overview_charts():
     """功能：返回大盘指标概览页走势图数据：basis（期现差 IF/IC/IM）+ rzrq（融资融券时序）。
@@ -4943,6 +5011,47 @@ def _resolve_ma_target(raw):
             if rows:
                 return None, None, None, rows
     return None, None, None, []
+
+
+@app.route('/api/stock_search')
+def api_stock_search():
+    """功能：股票名称/代码联想（智能分析输入框）。
+
+    方法：GET
+    参数：kw（代码或名称片段）
+    返回：JSON {items:[{ts_code, name, code}]}"""
+    kw = (request.args.get('kw') or '').strip()
+    if not kw:
+        return jsonify({'items': []})
+    kw_up = kw.upper()
+    # 兼容 sh600000 / sz300750 / bj920806 这类前缀写法
+    m = re.fullmatch(r'(SH|SZ|BJ)(\d{6})', kw_up)
+    if m:
+        kw_up = m.group(2) + '.' + m.group(1)
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'items': []})
+    try:
+        cur = conn.cursor()
+        try:
+            if re.fullmatch(r'\d{6}', kw_up):
+                cur.execute("SELECT ts_code, stock_name FROM stock_info_t "
+                            "WHERE ts_code LIKE %s ORDER BY ts_code LIMIT 10", (kw_up + '.%',))
+            elif re.fullmatch(r'\d{6}\.(SH|SZ|BJ)', kw_up):
+                cur.execute("SELECT ts_code, stock_name FROM stock_info_t "
+                            "WHERE ts_code LIKE %s ORDER BY ts_code LIMIT 10", (kw_up + '%',))
+            else:
+                cur.execute("SELECT ts_code, stock_name FROM stock_info_t "
+                            "WHERE stock_name LIKE %s "
+                            "ORDER BY (stock_name LIKE %s) DESC, ts_code LIMIT 10",
+                            ('%' + kw + '%', kw + '%'))
+            rows = cur.fetchall() or []
+        finally:
+            cur.close()
+    finally:
+        close_connection(conn)
+    return jsonify({'items': [{'ts_code': r['ts_code'], 'name': r['stock_name'],
+                               'code': str(r['ts_code']).split('.')[0]} for r in rows]})
 
 
 @app.route('/api/ma_compare_search')

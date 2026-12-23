@@ -137,6 +137,12 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
                       'margin:-5.5px 0 0 -5.5px;border-radius:50%;background:' + TREND + ';' +
                       'border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6);cursor:move;pointer-events:auto;';
     h._trend = { idx: ti, end: end };
+    h.title = '拖动调整；右键删除';
+    // 端点手柄也支持右键删除
+    h.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      showTrendMenu(ev, 0, 0, this._trend.idx, 'trend');
+    });
     h.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); ev.stopPropagation();
       var info = this._trend;
@@ -154,6 +160,12 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
                       'border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6);cursor:move;' +
                       'pointer-events:auto;transform:rotate(45deg);';
     h._forecast = { idx: fi, end: end };
+    h.title = '拖动调整；右键删除';
+    // 端点手柄也支持右键删除（此前只能精确右键线段本身，很难点中）
+    h.addEventListener('contextmenu', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      showTrendMenu(ev, 0, 0, this._forecast.idx, 'forecast');
+    });
     h.addEventListener('pointerdown', function (ev) {
       ev.preventDefault(); ev.stopPropagation();
       var info = this._forecast;
@@ -784,7 +796,7 @@ function setupDraggableMarkLines(chart, seriesIdx, initTrends, initForecasts, bo
     return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
   }
   function hitLines(list, px, py) {
-    var best = -1, bestD = 9;
+    var best = -1, bestD = 14;
     for (var i = 0; i < list.length; i++) {
       var p1 = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [list[i].s[0], list[i].s[1]]);
       var p2 = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [list[i].e[0], list[i].e[1]]);

@@ -48,6 +48,16 @@
   #mainBar .seg select,
   #mainBar .seg input[type="text"] { flex: 1 1 0; width: auto; min-width: 0; max-width: none; }
   #mainBar .seg input[type="file"] { flex: 0 1 auto; width: 190px; min-width: 96px; max-width: 190px; }
+  /* 股票名称/代码联想下拉 */
+  #mainBar .ac-wrap { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
+  #mainBar .ac-wrap input[type="text"] { width: 100%; }
+  .ac-list { position: absolute; left: 0; right: 0; top: calc(100% + 3px); z-index: 60; display: none;
+             background: #fff; border: 1px solid #d5dbe3; border-radius: 6px; overflow-y: auto;
+             max-height: 260px; box-shadow: 0 8px 20px rgba(0,0,0,.12); }
+  .ac-item { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+             padding: 7px 10px; font-size: 13px; color: #1f2430; cursor: pointer; }
+  .ac-item.active, .ac-item:hover { background: #eef4ff; }
+  .ac-item .ac-code { color: #8a93a1; font-size: 12px; }
   /* 管理报告按钮：宽度为原整段的一半，并靠右对齐 */
   #mainBar #btnManage { flex: 0 0 auto; width: 50%; margin-left: auto; }
   #msg { font-size: 13px; color: #d93025; padding: 0 4px 8px; }
@@ -115,7 +125,8 @@
   </div>
   <div class="seg">
     <label>股票代码 / 名称</label>
-    <input type="text" id="code" placeholder="如 300750 / sz300750 / 宁德时代" autocomplete="off">
+    <span class="ac-wrap"><input type="text" id="code" placeholder="如 300750 / sz300750 / 宁德时代" autocomplete="off">
+    <div class="ac-list" id="codeAc"></div></span>
     <button id="btnAnalyze">智能分析</button>
   </div>
   <div class="seg">
@@ -618,6 +629,89 @@
   loadSavedReports();
   restorePending();   // 恢复上次切页前未完成的后台分析任务
   codeInput.focus();
+})();
+
+// ---------- 股票名称/代码联想 ----------
+(function () {
+  var input = document.getElementById('code');
+  var list = document.getElementById('codeAc');
+  if (!input || !list) return;
+  var items = [], active = -1, timer = null, seq = 0;
+
+  function hide() {
+    list.style.display = 'none';
+    list.innerHTML = '';
+    items = [];
+    active = -1;
+  }
+
+  function render() {
+    if (!items.length) { hide(); return; }
+    list.innerHTML = '';
+    items.forEach(function (it, i) {
+      var row = document.createElement('div');
+      row.className = 'ac-item' + (i === active ? ' active' : '');
+      row.setAttribute('data-i', String(i));
+      var name = document.createElement('span');
+      name.textContent = it.name || '';
+      var code = document.createElement('span');
+      code.className = 'ac-code';
+      code.textContent = it.ts_code || '';
+      row.appendChild(name);
+      row.appendChild(code);
+      list.appendChild(row);
+    });
+    list.style.display = 'block';
+  }
+
+  function search(kw) {
+    var my = ++seq;
+    fetch('/api/stock_search?kw=' + encodeURIComponent(kw))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (my !== seq) return;
+        items = (d && d.items) || [];
+        active = items.length ? 0 : -1;
+        render();
+      })
+      .catch(function () { if (my === seq) hide(); });
+  }
+
+  function pick(i) {
+    var it = items[i];
+    if (!it) return;
+    input.value = it.code;
+    hide();
+  }
+
+  input.addEventListener('input', function () {
+    var kw = input.value.trim();
+    clearTimeout(timer);
+    if (!kw) { hide(); return; }
+    timer = setTimeout(function () { search(kw); }, 180);
+  });
+
+  // 用捕获阶段拦截，避免列表打开时 Enter 直接提交分析
+  input.addEventListener('keydown', function (e) {
+    if (list.style.display !== 'block') return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault(); e.stopPropagation();
+      active = Math.min(active + 1, items.length - 1); render();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault(); e.stopPropagation();
+      active = Math.max(active - 1, 0); render();
+    } else if (e.key === 'Enter') {
+      if (active >= 0) { e.preventDefault(); e.stopPropagation(); pick(active); }
+    } else if (e.key === 'Escape') {
+      e.stopPropagation(); hide();
+    }
+  }, true);
+
+  list.addEventListener('mousedown', function (e) {
+    var el = e.target.closest('.ac-item');
+    if (el) { e.preventDefault(); pick(Number(el.getAttribute('data-i'))); }
+  });
+  input.addEventListener('blur', function () { setTimeout(hide, 120); });
 })();
 </script>
 </body>
