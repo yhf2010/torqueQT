@@ -98,6 +98,9 @@ def build_context(group):
     数值口径与原实现一致：max/min 由 pandas 计算（自动跳过 NaN），
     数据缺失产生的 NaN 在比较时一律不拦截，由各过滤函数按原语义判定。
     """
+    # 数据不足 2 个交易日（新股/长期停牌仅 1 根K线）无法计算涨跌幅，跳过
+    if len(group) < 2:
+        return None
     latest = group.iloc[-1]
     previous = group.iloc[:-1]
 
@@ -205,6 +208,9 @@ def analyze_newhigh_stocks(df: pd.DataFrame) -> list:
 
         # 特征上下文 + 注册式过滤
         ctx = build_context(group)
+        if ctx is None:
+            cnt_filtered['数据不足'] = cnt_filtered.get('数据不足', 0) + 1
+            continue
         ok, reasons = apply_filters(ctx)
         if not ok:
             for name in reasons:

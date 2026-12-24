@@ -938,6 +938,76 @@ CREATE TABLE IF NOT EXISTS `stock_sharehold_num_t` (
   KEY `idx_ts_code` (`ts_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股东人数';
 /*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `public_fund_basic_t`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE IF NOT EXISTS `public_fund_basic_t` (
+  `ts_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '基金代码',
+  `name` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '基金简称',
+  `management` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '基金管理人',
+  `custodian` varchar(80) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '基金托管人',
+  `fund_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '基金类型(股票型/混合型/债券型等)',
+  `invest_type` varchar(30) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '投资类型',
+  `found_date` varchar(8) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '成立日期',
+  `list_date` varchar(8) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '上市日期',
+  `delist_date` varchar(8) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '退市日期',
+  `issue_amount` decimal(20,4) DEFAULT NULL COMMENT '发行份额(亿份)',
+  `m_fee` decimal(8,3) DEFAULT NULL COMMENT '管理费率(%)',
+  `c_fee` decimal(8,3) DEFAULT NULL COMMENT '托管费率(%)',
+  `benchmark` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '业绩比较基准',
+  `status` varchar(4) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '状态: L存续 D摘牌',
+  `market` varchar(4) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '市场: O场外 E场内',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
+  PRIMARY KEY (`ts_code`),
+  KEY `idx_management` (`management`),
+  KEY `idx_fund_type` (`fund_type`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='公募基金基础信息';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `public_fund_stock_t`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE IF NOT EXISTS `public_fund_stock_t` (
+  `fund_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '基金代码(ts_code)',
+  `end_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '报告期(截止日期)',
+  `symbol` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '股票代码',
+  `ann_date` varchar(8) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '公告日期',
+  `mkv` decimal(20,2) DEFAULT NULL COMMENT '持有股票市值(元)',
+  `amount` decimal(20,2) DEFAULT NULL COMMENT '持有股票数量(股)',
+  `stk_mkv_ratio` decimal(16,4) DEFAULT NULL COMMENT '占基金股票市值比(%)',
+  `stk_float_ratio` decimal(10,4) DEFAULT NULL COMMENT '占股票流通股本比例(%)',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
+  PRIMARY KEY (`fund_code`,`end_date`,`symbol`),
+  KEY `idx_end_date` (`end_date`),
+  KEY `idx_symbol_end` (`symbol`,`end_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='公募基金股票持仓明细';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `fund_share_t`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE IF NOT EXISTS `fund_share_t` (
+  `ts_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '基金代码',
+  `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易(变动)日期',
+  `fd_share` decimal(24,4) DEFAULT NULL COMMENT '基金份额(万份)',
+  `fund_type` varchar(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '基金类型(接口返回，场外多为空)',
+  `market` varchar(4) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '市场: O场外 SH上交所 SZ深交所',
+  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
+  PRIMARY KEY (`ts_code`,`trade_date`),
+  KEY `idx_trade_date` (`trade_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='基金规模(份额)';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;

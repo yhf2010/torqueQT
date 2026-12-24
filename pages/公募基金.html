@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="alternate icon" type="image/x-icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>公募基金 - 力矩量化选股平台</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: #f5f7fa; color: #1f2933; }
+
+  /* 顶部导航栏 */
+  .navbar { position: sticky; top: 0; z-index: 100; display: flex; align-items: center;
+            gap: 16px; padding: 0 20px; height: 56px; background: #1a73e8;
+            box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+  .navbar .brand { display: flex; align-items: center; gap: 10px; margin-right: 8px; text-decoration: none; }
+  .navbar .brand img { height: 40px; width: auto; border-radius: 7px;
+                       box-shadow: 0 1px 4px rgba(0,0,0,.3); background: #0b2545; }
+  .navbar .brand .brand-text { color: #fff; font-size: 17px; font-weight: 600; white-space: nowrap; }
+  .navbar nav { display: flex; gap: 0; height: 100%; }
+  .navbar nav a { display: flex; align-items: center; padding: 0 12px; height: 100%;
+                  white-space: nowrap;
+                  color: rgba(255,255,255,.88); font-size: 14px; text-decoration: none; }
+  .navbar nav a:hover { background: #1558b0; color: #fff; }
+  .navbar nav a.active { background: #1558b0; color: #fff; font-weight: 600; }
+
+  .wrap { max-width: 1400px; margin: 24px auto 48px; padding: 0 24px; }
+  .page-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .page-head h1 { font-size: 22px; margin: 0; }
+  .page-head .meta { color: #6b7684; font-size: 13px; }
+
+  /* 二级页签：与 ETF 专区并列 */
+  .page-tabs { display: flex; gap: 0; margin: 16px 0 0; border-bottom: 2px solid #e0e0e0; }
+  .page-tabs a { padding: 10px 24px; text-decoration: none; font-size: 15px; color: #666;
+                 border-bottom: 3px solid transparent; margin-bottom: -2px; transition: all .2s; }
+  .page-tabs a:hover { color: #1a1a1a; }
+  .page-tabs a.active { color: #1a73e8; border-bottom-color: #1a73e8; font-weight: 600; }
+
+  /* 筛选栏 */
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+                 margin-top: 18px; background: #fff; border-radius: 10px;
+                 box-shadow: 0 1px 4px rgba(16,42,72,.08); padding: 14px 18px; }
+  .filter-bar label { font-size: 13px; color: #6b7684; }
+  .filter-bar select, .filter-bar input[type="text"] {
+    padding: 6px 10px; border: 1px solid #d0d7de; border-radius: 6px;
+    font-size: 13px; font-family: inherit; background: #fff; }
+  .filter-bar select { cursor: pointer; }
+  .filter-bar input[type="text"] { width: 200px; }
+  .filter-bar button { padding: 6px 16px; border: none; border-radius: 6px;
+                        background: #1a73e8; color: #fff; font-size: 13px;
+                        cursor: pointer; font-family: inherit; }
+  .filter-bar button:hover { background: #1558b0; }
+  .filter-bar button.reset { background: #888; }
+  .filter-bar .hint { font-size: 12px; color: #9aa3ad; }
+
+  /* 表格 */
+  .card { background: #fff; border-radius: 10px; box-shadow: 0 1px 4px rgba(16,42,72,.08);
+          padding: 18px 20px; margin-top: 18px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { padding: 9px 8px; text-align: center; border-bottom: 1px solid #edf0f4; white-space: nowrap; }
+  th { background: #f0f5ff; color: #1a4480; font-weight: 600; white-space: nowrap; }
+  tbody tr:hover { background: #f8fafd; }
+  td.code { font-family: Menlo, Consolas, monospace; color: #1a4480; }
+  td.name { text-align: left; padding-left: 14px; font-weight: 500; }
+  .null { color: #b4bdc8; }
+
+  /* 标签 */
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 4px;
+         font-size: 11px; background: #e8f0fe; color: #1a4480; }
+  .tag.off { background: #fdeceb; color: #a8281c; }
+
+  .footnote { color: #8a94a3; font-size: 12px; margin-top: 12px; text-align: right; }
+
+  /* 分页控件 */
+  .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+           gap: 4px; margin-top: 16px; }
+  .pager button { min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid #d0d7de;
+                  background: #fff; color: #1f2933; border-radius: 6px; font-size: 13px;
+                  cursor: pointer; font-family: inherit; }
+  .pager button:hover:not(:disabled) { background: #f0f5ff; border-color: #1a73e8; }
+  .pager button.active { background: #1a73e8; color: #fff; border-color: #1a73e8; font-weight: 600; }
+  .pager button:disabled { color: #c0c6cd; cursor: not-allowed; }
+  .pager .ellipsis { padding: 0 4px; color: #9aa3ad; }
+  .pager-info { text-align: center; color: #6b7684; font-size: 12px; margin-top: 8px; }
+
+  #emptyTip { display: none; padding: 40px; text-align: center; color: #9aa3ad; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<header class="navbar">
+  <a class="brand" href="/" title="力矩量化选股平台">
+    <img src="/static/logo.png" alt="力矩量化选股平台 logo">
+    <span class="brand-text">力矩量化选股平台</span>
+  </a>
+  <nav>
+    <a href="/strategy">选股策略</a>
+    <a href="/backtest">策略选股与分析</a>
+    <a href="/market-overview">大盘指标概览</a>
+    <a href="/industry-heat">行业热度</a>
+    <a href="/my_stocks">我的股票池</a>
+    <a href="/monitor">股票监控</a>
+    <a href="/analyzer">智能分析</a>
+    <a href="/stock-detail">个股详情</a>
+    <a href="/etf" class="active">基金和ETF专区</a>
+    <a href="/cron">数据同步与任务监控</a>
+    <a href="/about">关于力矩量化</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="page-tabs">
+    <a href="/etf">ETF专区</a>
+    <a href="/public-fund" class="active">公募基金</a>
+    <a href="/institution-holding">机构持仓</a>
+  </div>
+
+  <div class="page-head" style="margin-top:18px;">
+    <h1>📊 公募基金</h1>
+    <div class="meta">报告期：<b id="period">--</b>　｜　共 <b id="fundCount">0</b> 只</div>
+  </div>
+
+  <div class="filter-bar">
+    <label>报告期
+      <select id="periodSel" onchange="loadData(1)">
+        <option value="">最新</option>
+      </select>
+    </label>
+    <label>基金类型
+      <select id="typeSel" onchange="loadData(1)">
+        <option value="">全部</option>
+      </select>
+    </label>
+    <label>管理人
+      <input id="mgrInput" type="text" list="mgrList" placeholder="输入或选择基金管理人">
+      <datalist id="mgrList"></datalist>
+    </label>
+    <label>状态
+      <select id="statusSel" onchange="loadData(1)">
+        <option value="L">存续</option>
+        <option value="D">已摘牌</option>
+        <option value="">全部</option>
+      </select>
+    </label>
+    <label>关键字
+      <input id="kwInput" type="text" placeholder="基金代码/名称">
+    </label>
+    <button onclick="loadData(1)">查询</button>
+    <button class="reset" onclick="resetFilter()">重置</button>
+    <span class="hint">提示：按该报告期持仓市值合计降序，持仓市值单位亿元</span>
+  </div>
+
+  <div class="card">
+    <table id="fundTable">
+      <thead>
+        <tr>
+          <th>代码</th>
+          <th class="name">基金简称</th>
+          <th>基金类型</th>
+          <th>成立日期</th>
+          <th>上市日期</th>
+          <th>状态</th>
+          <th>管理费率</th>
+          <th>托管费率</th>
+          <th>发行份额(亿)</th>
+          <th>最新份额(亿份)</th>
+          <th>持仓股票数</th>
+          <th>持仓市值(亿)</th>
+        </tr>
+      </thead>
+      <tbody id="fundBody"></tbody>
+    </table>
+    <div id="emptyTip">暂无数据，请先运行 <code>update_public_fund.py</code> 拉取公募基金数据</div>
+    <div class="footnote" id="footnote"></div>
+    <div class="pager" id="pager"></div>
+    <div class="pager-info" id="pagerInfo"></div>
+  </div>
+</main>
+
+<script>
+function fmt(n, dec) {
+  if (n === null || n === undefined || n === '') return '<span class="null">--</span>';
+  const v = Number(n);
+  if (isNaN(v)) return '<span class="null">--</span>';
+  return v.toLocaleString('zh-CN', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+function fmtDate(d) {
+  if (!d) return '<span class="null">--</span>';
+  const s = String(d);
+  return s.length === 8 ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s;
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function attrEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+const PAGE_SIZE = 20;
+let _total = 0, _curPage = 1;
+
+function loadData(page) {
+  if (page) _curPage = page;
+  const params = new URLSearchParams();
+  const period = document.getElementById('periodSel').value;
+  const fundType = document.getElementById('typeSel').value;
+  const manager = document.getElementById('mgrInput').value.trim();
+  const status = document.getElementById('statusSel').value;
+  const keyword = document.getElementById('kwInput').value.trim();
+  if (period) params.append('period', period);
+  if (fundType) params.append('fund_type', fundType);
+  if (manager) params.append('manager', manager);
+  if (status) params.append('status', status);
+  if (keyword) params.append('keyword', keyword);
+  params.append('page', _curPage);
+  params.append('page_size', PAGE_SIZE);
+
+  fetch('/api/public_fund_data?' + params.toString()).then(r => r.json()).then(d => {
+    if (d.error) { alert(d.error); return; }
+    document.getElementById('period').textContent = fmtDate(d.period);
+    document.getElementById('fundCount').textContent = d.total || 0;
+    _total = d.total || 0;
+    renderRows(d.funds || []);
+    renderPager();
+    document.getElementById('footnote').textContent =
+      `共 ${_total} 条 · 持仓来自 public_fund_stock_t（报告期 ${fmtDate(d.period)}） · 份额来自 fund_share_t`;
+  }).catch(err => alert('加载失败: ' + err));
+}
+
+function renderRows(funds) {
+  const tbody = document.getElementById('fundBody');
+  const emptyTip = document.getElementById('emptyTip');
+  const table = document.getElementById('fundTable');
+  if (!funds.length) {
+    tbody.innerHTML = '';
+    table.style.display = 'none';
+    emptyTip.style.display = 'block';
+    return;
+  }
+  table.style.display = '';
+  emptyTip.style.display = 'none';
+  tbody.innerHTML = funds.map(f => {
+    const on = (f.status || '') !== 'D';
+    return `<tr>
+      <td class="code">${esc(f.ts_code)}</td>
+      <td class="name">${esc(f.name || '--')}</td>
+      <td>${esc(f.fund_type || '--')}</td>
+      <td>${fmtDate(f.found_date)}</td>
+      <td>${fmtDate(f.list_date)}</td>
+      <td><span class="tag${on ? '' : ' off'}">${on ? '存续' : '摘牌'}</span></td>
+      <td>${f.m_fee === null || f.m_fee === undefined ? '<span class="null">--</span>' : fmt(f.m_fee, 2) + '%'}</td>
+      <td>${f.c_fee === null || f.c_fee === undefined ? '<span class="null">--</span>' : fmt(f.c_fee, 2) + '%'}</td>
+      <td>${fmt(f.issue_amount, 2)}</td>
+      <td title="${f.share_date ? '份额日期 ' + fmtDate(f.share_date) : '暂无份额数据'}">${fmt(f.share_yi, 4)}</td>
+      <td>${fmt(f.hold_cnt, 0)}</td>
+      <td>${fmt(f.hold_mkv_yi, 2)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderPager() {
+  const pager = document.getElementById('pager');
+  const pagerInfo = document.getElementById('pagerInfo');
+  const totalPages = Math.max(1, Math.ceil(_total / PAGE_SIZE));
+  if (_curPage > totalPages) _curPage = totalPages;
+
+  if (totalPages <= 1) {
+    pager.innerHTML = '';
+    pagerInfo.textContent = `共 ${_total} 条`;
+    return;
+  }
+  const buttons = [];
+  buttons.push(`<button onclick="loadData(1)" ${_curPage === 1 ? 'disabled' : ''}>首页</button>`);
+  buttons.push(`<button onclick="loadData(${_curPage - 1})" ${_curPage === 1 ? 'disabled' : ''}>上一页</button>`);
+
+  const showPages = [];
+  if (totalPages <= 7) {
+    for (let i = 1; i <= totalPages; i++) showPages.push(i);
+  } else {
+    showPages.push(1);
+    if (_curPage > 4) showPages.push('…');
+    const from = Math.max(2, _curPage - 1);
+    const to = Math.min(totalPages - 1, _curPage + 1);
+    for (let i = from; i <= to; i++) showPages.push(i);
+    if (_curPage < totalPages - 3) showPages.push('…');
+    showPages.push(totalPages);
+  }
+  showPages.forEach(p => {
+    if (p === '…') {
+      buttons.push('<span class="ellipsis">…</span>');
+    } else {
+      buttons.push(`<button class="${p === _curPage ? 'active' : ''}" onclick="loadData(${p})">${p}</button>`);
+    }
+  });
+  buttons.push(`<button onclick="loadData(${_curPage + 1})" ${_curPage === totalPages ? 'disabled' : ''}>下一页</button>`);
+  buttons.push(`<button onclick="loadData(${totalPages})" ${_curPage === totalPages ? 'disabled' : ''}>末页</button>`);
+  pager.innerHTML = buttons.join('');
+  const start = (_curPage - 1) * PAGE_SIZE + 1;
+  const end = Math.min(_curPage * PAGE_SIZE, _total);
+  pagerInfo.textContent = `第 ${_curPage}/${totalPages} 页 · 本页 ${start}-${end} · 共 ${_total} 条`;
+}
+
+function resetFilter() {
+  document.getElementById('periodSel').value = '';
+  document.getElementById('typeSel').value = '';
+  document.getElementById('mgrInput').value = '';
+  document.getElementById('statusSel').value = 'L';
+  document.getElementById('kwInput').value = '';
+  loadData(1);
+}
+
+// 加载筛选项：报告期、基金类型、管理人
+fetch('/api/public_fund_filters').then(r => r.json()).then(d => {
+  if (d.error) return;
+  document.getElementById('periodSel').innerHTML = '<option value="">最新</option>' +
+    (d.periods || []).map(p => `<option value="${p}">${fmtDate(p)}</option>`).join('');
+  document.getElementById('typeSel').innerHTML = '<option value="">全部</option>' +
+    (d.fund_types || []).map(t => `<option value="${attrEsc(t.name)}">${esc(t.name)}（${t.cnt}）</option>`).join('');
+  document.getElementById('mgrList').innerHTML =
+    (d.managers || []).map(m => `<option value="${attrEsc(m.name)}">${m.cnt} 只</option>`).join('');
+}).catch(() => {});
+
+document.getElementById('kwInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadData(1);
+});
+document.getElementById('mgrInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadData(1);
+});
+
+loadData(1);
+</script>
+
+</body>
+</html>

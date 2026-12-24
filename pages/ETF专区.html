@@ -33,6 +33,13 @@
   .page-head h1 { font-size: 22px; margin: 0; }
   .page-head .meta { color: #6b7684; font-size: 13px; }
 
+  /* 二级页签：与「公募基金」并列 */
+  .page-tabs { display: flex; gap: 0; margin: 16px 0 0; border-bottom: 2px solid #e0e0e0; }
+  .page-tabs a { padding: 10px 24px; text-decoration: none; font-size: 15px; color: #666;
+                 border-bottom: 3px solid transparent; margin-bottom: -2px; transition: all .2s; }
+  .page-tabs a:hover { color: #1a1a1a; }
+  .page-tabs a.active { color: #1a73e8; border-bottom-color: #1a73e8; font-weight: 600; }
+
   /* 筛选栏 */
   .filter-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
                  margin-top: 18px; background: #fff; border-radius: 10px;
@@ -103,14 +110,20 @@
     <a href="/monitor">股票监控</a>
     <a href="/analyzer">智能分析</a>
     <a href="/stock-detail">个股详情</a>
-    <a href="/etf" class="active">ETF专区</a>
+    <a href="/etf" class="active">基金和ETF专区</a>
     <a href="/cron">数据同步与任务监控</a>
     <a href="/about">关于力矩量化</a>
   </nav>
 </header>
 
 <main class="wrap">
-  <div class="page-head">
+  <div class="page-tabs">
+    <a href="/etf" class="active">ETF专区</a>
+    <a href="/public-fund">公募基金</a>
+    <a href="/institution-holding">机构持仓</a>
+  </div>
+
+  <div class="page-head" style="margin-top:18px;">
     <h1>📈 ETF 专区</h1>
     <div class="meta">交易日：<b id="tradeDate">--</b>　｜　共 <b id="etfCount">0</b> 只</div>
   </div>

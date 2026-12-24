@@ -50,6 +50,7 @@ import queue
 import random
 import tempfile
 import time
+import time
 from datetime import datetime, timedelta
 
 # 跨平台：强制本进程及所有子进程（手动任务/选股/智能分析/OCR）的 stdout/stderr
@@ -527,6 +528,304 @@ def api_etf_managers():
         return jsonify({'error': str(e)}), 500
     finally:
         close_connection(conn)
+
+
+@app.route('/public-fund')
+def public_fund_page():
+    """功能：基金和ETF专区二级页面：展示公募基金基础信息与最新报告期持仓汇总。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/公募基金.html"""
+    return send_from_directory(PAGE_DIR, '公募基金.html')
+
+
+@app.route('/api/public_fund_data')
+def api_public_fund_data():
+    """功能：返回公募基金基础信息 + 最新报告期持仓汇总，支持按类型/管理人/状态/关键字筛选。
+
+    方法：GET
+    参数：query 参数 keyword、fund_type、manager、status、period、page、page_size
+    返回：JSON {error, period, total, page, page_size, funds}
+
+    查询参数：
+          keyword  ：基金代码/名称模糊搜索
+          fund_type：基金类型（public_fund_basic_t.fund_type）
+          manager  ：基金管理人模糊搜索
+          status   ：存续状态（L 存续 / D 摘牌 / 空为全部，默认 L）
+          period   ：报告期（默认 public_fund_stock_t 最新报告期）
+          page     ：页码，从 1 开始（默认 1）
+          page_size：每页条数（默认 20，最大 200）
+        响应：
+          {period, total, page, page_size, funds: [{ts_code, name, management,
+                                   custodian, fund_type, invest_type, found_date,
+                                   list_date, status, issue_amount, m_fee, c_fee,
+                                   hold_cnt, hold_mkv_yi, share_yi, share_date}]}
+          列表按报告期持仓市值（hold_mkv_yi）从高到低排序；
+          share_yi 为该基金最新份额（亿份，来自 fund_share_t），share_date 为对应日期。"""
+    keyword = (request.args.get('keyword') or '').strip()
+    fund_type = (request.args.get('fund_type') or '').strip()
+    manager = (request.args.get('manager') or '').strip()
+    status = request.args.get('status')
+    status = 'L' if status is None else status.strip().upper()
+    period = (request.args.get('period') or '').strip()
+    try:
+        page = max(1, int(request.args.get('page') or 1))
+    except ValueError:
+        page = 1
+    try:
+        page_size = min(200, max(1, int(request.args.get('page_size') or 20)))
+    except ValueError:
+        page_size = 20
+
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'error': '数据库连接失败'}), 503
+    try:
+        with conn.cursor() as cur:
+            if not period:
+                cur.execute("SELECT MAX(end_date) AS d FROM public_fund_stock_t")
+                row = cur.fetchone() or {}
+                period = row.get('d')
+            if not period:
+                return jsonify({'period': None, 'total': 0, 'page': page,
+                                'page_size': page_size, 'funds': []})
+
+            from_sql = """
+                FROM public_fund_basic_t b
+                LEFT JOIN (
+                    SELECT fund_code, COUNT(*) AS hold_cnt, SUM(mkv) AS hold_mkv
+                    FROM public_fund_stock_t
+                    WHERE end_date = %s
+                    GROUP BY fund_code
+                ) h ON b.ts_code = h.fund_code
+                LEFT JOIN (
+                    SELECT s.ts_code, s.trade_date AS share_date, s.fd_share
+                    FROM fund_share_t s
+                    JOIN (SELECT ts_code, MAX(trade_date) AS md FROM fund_share_t
+                          GROUP BY ts_code) m
+                      ON m.ts_code = s.ts_code AND m.md = s.trade_date
+                ) sh ON sh.ts_code = b.ts_code
+                WHERE 1=1
+            """
+            params = [period]
+            if status:
+                from_sql += " AND b.status = %s"
+                params.append(status)
+            if fund_type:
+                from_sql += " AND b.fund_type = %s"
+                params.append(fund_type)
+            if keyword:
+                from_sql += " AND (b.ts_code LIKE %s OR b.name LIKE %s)"
+                kw = f'%{keyword}%'
+                params += [kw, kw]
+            if manager:
+                from_sql += " AND b.management LIKE %s"
+                params.append(f'%{manager}%')
+
+            cur.execute("SELECT COUNT(*) AS n " + from_sql, params)
+            total = int((cur.fetchone() or {}).get('n') or 0)
+
+            sql = """
+                SELECT b.ts_code, b.name, b.management, b.custodian, b.fund_type,
+                       b.invest_type, b.found_date, b.list_date, b.status,
+                       b.issue_amount, b.m_fee, b.c_fee,
+                       h.hold_cnt, h.hold_mkv, sh.fd_share, sh.share_date
+            """ + from_sql + """
+                ORDER BY (h.hold_mkv IS NULL) ASC, h.hold_mkv DESC, b.ts_code ASC
+                LIMIT %s OFFSET %s
+            """
+            cur.execute(sql, params + [page_size, (page - 1) * page_size])
+            rows = cur.fetchall() or []
+            for r in rows:
+                for k in ('issue_amount', 'm_fee', 'c_fee'):
+                    if r.get(k) is not None:
+                        r[k] = float(r[k])
+                r['hold_cnt'] = int(r['hold_cnt']) if r.get('hold_cnt') is not None else None
+                r['hold_mkv_yi'] = (round(float(r['hold_mkv']) / 1e8, 2)
+                                    if r.get('hold_mkv') is not None else None)
+                r.pop('hold_mkv', None)
+                # fd_share 单位万份 → 亿份
+                r['share_yi'] = (round(float(r['fd_share']) / 1e4, 4)
+                                 if r.get('fd_share') is not None else None)
+                r.pop('fd_share', None)
+            return jsonify({'period': period, 'total': total, 'page': page,
+                            'page_size': page_size, 'funds': rows})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    finally:
+        close_connection(conn)
+
+
+@app.route('/api/public_fund_filters')
+def api_public_fund_filters():
+    """功能：返回公募基金类型、管理人、报告期列表，供公募基金页筛选框使用。
+
+    方法：GET
+    参数：无
+    返回：JSON {error, fund_types, managers, periods}"""
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'error': '数据库连接失败'}), 503
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT fund_type AS name, COUNT(*) AS cnt
+                FROM public_fund_basic_t
+                WHERE fund_type IS NOT NULL AND fund_type != ''
+                GROUP BY fund_type ORDER BY cnt DESC, name ASC
+            """)
+            fund_types = cur.fetchall() or []
+            cur.execute("""
+                SELECT management AS name, COUNT(*) AS cnt
+                FROM public_fund_basic_t
+                WHERE management IS NOT NULL AND management != ''
+                GROUP BY management ORDER BY cnt DESC, name ASC
+            """)
+            managers = cur.fetchall() or []
+            cur.execute("""
+                SELECT DISTINCT end_date FROM public_fund_stock_t
+                ORDER BY end_date DESC LIMIT 12
+            """)
+            periods = [r['end_date'] for r in (cur.fetchall() or [])]
+            return jsonify({'fund_types': fund_types, 'managers': managers,
+                            'periods': periods})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    finally:
+        close_connection(conn)
+
+
+@app.route('/institution-holding')
+def institution_holding_page():
+    """功能：基金和ETF专区二级页面：展示个股被公募基金持仓的汇总情况。
+
+    方法：GET
+    参数：无
+    返回：HTML 页面 pages/机构持仓.html"""
+    return send_from_directory(PAGE_DIR, '机构持仓.html')
+
+
+@app.route('/api/public_fund_stock_data')
+def api_public_fund_stock_data():
+    """功能：按股票维度汇总某报告期被公募基金持仓的情况，供机构持仓页使用。
+
+    方法：GET
+    参数：query 参数 period、keyword、sort、order、page、page_size
+    返回：JSON {error, period, total, page, page_size, stocks}
+
+    查询参数：
+          period   ：报告期（默认 public_fund_stock_t 最新报告期）
+          keyword  ：股票代码/名称模糊搜索
+          sort     ：排序列 ratio（占流通股本合计，默认）/ fund_cnt（持仓基金数）
+                     / mkv（持股总市值）/ circ_mv（股票流通市值）
+          order    ：排序方向 asc / desc（默认 desc）
+          page     ：页码，从 1 开始（默认 1）
+          page_size：每页条数（默认 20，最大 200）
+        响应：
+          {period, total, page, page_size,
+           stocks: [{symbol, stock_name, industry, fund_cnt, total_mkv_yi,
+                     circ_mv_yi, float_ratio_sum}]}
+          total_mkv_yi 为各基金持股市值合计（亿元）；circ_mv_yi 为该股流通市值
+          （亿元，取报告期末最近交易日口径）；float_ratio_sum 为各基金占流通股本比例之和（%）。"""
+    keyword = (request.args.get('keyword') or '').strip()
+    period = (request.args.get('period') or '').strip()
+    sort = (request.args.get('sort') or 'ratio').strip().lower()
+    asc = (request.args.get('order') or 'desc').strip().lower() == 'asc'
+    try:
+        page = max(1, int(request.args.get('page') or 1))
+    except ValueError:
+        page = 1
+    try:
+        page_size = min(200, max(1, int(request.args.get('page_size') or 20)))
+    except ValueError:
+        page_size = 20
+
+    # 排序列白名单：ratio 占流通股本合计（默认）、fund_cnt 持仓基金数、
+    # mkv 持股总市值、circ_mv 股票流通市值
+    sort_key = {
+        'ratio': 'float_ratio_sum',
+        'fund_cnt': 'fund_cnt',
+        'mkv': 'total_mkv_yi',
+        'circ_mv': 'circ_mv_yi',
+    }.get(sort, 'float_ratio_sum')
+
+    try:
+        if not period:
+            r = query_db("SELECT MAX(end_date) AS d FROM public_fund_stock_t")
+            period = (r[0]['d'] if r else None)
+            if not period:
+                return jsonify({'period': None, 'total': 0, 'page': page,
+                                'page_size': page_size, 'stocks': []})
+        rows = _load_holding_rows(period)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+    if keyword:
+        kw = keyword.lower()
+        rows = [r for r in rows
+                if kw in (r.get('symbol') or '').lower()
+                or kw in (r.get('stock_name') or '').lower()]
+
+    # 空值统一排在最后：非空按选定列排序，空值按持仓市值降序垫底
+    valid = [r for r in rows if r.get(sort_key) is not None]
+    blanks = [r for r in rows if r.get(sort_key) is None]
+    valid.sort(key=lambda r: (r[sort_key], r.get('total_mkv_yi') or 0), reverse=not asc)
+    blanks.sort(key=lambda r: r.get('total_mkv_yi') or 0, reverse=True)
+    rows = valid + blanks
+
+    total = len(rows)
+    start = (page - 1) * page_size
+    return jsonify({'period': period, 'total': total, 'page': page,
+                    'page_size': page_size,
+                    'stocks': rows[start:start + page_size]})
+
+
+# 机构持仓聚合结果缓存：单报告期约 3500 只股票，聚合查询约 3 秒，
+# 排序/分页改在内存完成，避免每次点击排序都重新聚合（TTL 10 分钟）
+_HOLDING_CACHE = {}
+_HOLDING_CACHE_TTL = 600
+
+
+def _load_holding_rows(period):
+    """按股票维度聚合某报告期的公募基金持仓（带内存缓存），返回股票列表。"""
+    now = time.time()
+    hit = _HOLDING_CACHE.get(period)
+    if hit and now - hit[0] < _HOLDING_CACHE_TTL:
+        return hit[1]
+
+    mv_row = query_db("SELECT MAX(trade_date) AS d FROM stock_daily_basic_info_t "
+                      "WHERE trade_date <= %s", (period,))
+    mv_date = ((mv_row[0]['d'] if mv_row else None) or period)
+    rows = query_db("""
+        SELECT s.symbol, i.stock_name, i.industry,
+               COUNT(*) AS fund_cnt,
+               SUM(s.mkv) AS total_mkv,
+               MAX(mv.circ_mv) AS circ_mv_val,
+               SUM(s.stk_float_ratio) AS float_ratio_sum
+        FROM public_fund_stock_t s
+        LEFT JOIN stock_info_t i
+               ON i.ts_code = s.symbol COLLATE utf8mb4_unicode_ci
+        LEFT JOIN stock_daily_basic_info_t mv
+               ON mv.ts_code = s.symbol COLLATE utf8mb4_unicode_ci
+              AND mv.trade_date = %s
+        WHERE s.end_date = %s
+        GROUP BY s.symbol, i.stock_name, i.industry
+    """, (mv_date, period)) or []
+
+    for r in rows:
+        r['fund_cnt'] = int(r['fund_cnt'])
+        r['total_mkv_yi'] = (round(float(r['total_mkv']) / 1e8, 2)
+                             if r.get('total_mkv') is not None else None)
+        # 流通市值 stock_daily_basic_info_t.circ_mv 单位万元 → 亿元
+        r['circ_mv_yi'] = (round(float(r['circ_mv_val']) / 1e4, 2)
+                           if r.get('circ_mv_val') is not None else None)
+        r['float_ratio_sum'] = (round(float(r['float_ratio_sum']), 2)
+                                if r.get('float_ratio_sum') is not None else None)
+        r.pop('total_mkv', None)
+        r.pop('circ_mv_val', None)
+    _HOLDING_CACHE[period] = (now, rows)
+    return rows
 
 
 @app.route('/backtest')
