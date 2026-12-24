@@ -147,7 +147,7 @@ def _filter_close_nonzero(ctx):
 
 
 def _filter_amplitude(ctx):
-    """前119日收盘区间振幅 ≤ 35%。"""
+    """前119日收盘区间振幅 ≤ 30%。"""
     return ctx['amplitude'] <= MAX_AMPLITUDE
 
 

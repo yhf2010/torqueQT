@@ -120,6 +120,7 @@ from monitor_run_daily_tasks_complete import (
     write_manual_run_log,
     get_allowed_scripts,
     close_stale_runs,
+    alive_run_id,
     cron_run_in_progress,
     CRON_LOG_DIR,
     MANUAL_LOG_DIR,
@@ -562,7 +563,7 @@ def api_public_fund_data():
                                    list_date, status, issue_amount, m_fee, c_fee,
                                    hold_cnt, hold_mkv_yi, share_yi, share_date}]}
           列表按报告期持仓市值（hold_mkv_yi）从高到低排序；
-          share_yi 为该基金最新份额（亿份，来自 fund_share_t），share_date 为对应日期。"""
+          share_yi 为该基金最新份额（亿份，来自 public_fund_share_t），share_date 为对应日期。"""
     keyword = (request.args.get('keyword') or '').strip()
     fund_type = (request.args.get('fund_type') or '').strip()
     manager = (request.args.get('manager') or '').strip()
@@ -601,8 +602,8 @@ def api_public_fund_data():
                 ) h ON b.ts_code = h.fund_code
                 LEFT JOIN (
                     SELECT s.ts_code, s.trade_date AS share_date, s.fd_share
-                    FROM fund_share_t s
-                    JOIN (SELECT ts_code, MAX(trade_date) AS md FROM fund_share_t
+                    FROM public_fund_share_t s
+                    JOIN (SELECT ts_code, MAX(trade_date) AS md FROM public_fund_share_t
                           GROUP BY ts_code) m
                       ON m.ts_code = s.ts_code AND m.md = s.trade_date
                 ) sh ON sh.ts_code = b.ts_code
@@ -2679,9 +2680,10 @@ def api_cron_tasks():
         except Exception:
             pass
         try:
-            # 已中断的历史批次不再在 task_run_log_t 里残留 running
-            close_stale_runs(data.get('run_id')
-                             if data.get('batch_status') == 'running' else None)
+            # 已中断的历史批次不再在 task_run_log_t 里残留 running。
+            # 是否收尾以「运行标记（pid+心跳）」为准，而不是页面解析出的批次状态：
+            # 解析不到 run_id 时曾传入 None，会把此刻真正在跑的批次一并改成 aborted。
+            close_stale_runs(alive_run_id())
         except Exception:
             pass
     return jsonify(data)
@@ -2888,7 +2890,7 @@ def api_cron_run_batch():
 
 
 # ---------------------------------------------------------------------------
-# 整体单次执行：run_daily_stock_tasks.sh（33 步全流程编排，等同定时调度手动跑一次）
+# 整体单次执行：run_daily_stock_tasks.sh（35 步全流程编排，等同定时调度手动跑一次）
 # ---------------------------------------------------------------------------
 
 _RUN_ALL_SCRIPT = 'run_daily_stock_tasks.sh'
@@ -2902,14 +2904,16 @@ def _reap_run_all_process(proc, started, log_fp):
     log_fp.close()
     ended = datetime.now()
     with _run_all_lock:
-        _run_all_state.update(status='success' if rc == 0 else 'failed',
+        # rc=3 是编排脚本的“跳过”退出码（上一轮仍在运行），既不是成功也不是失败
+        _run_all_state.update(status=('skipped' if rc == 3 else
+                                      ('success' if rc == 0 else 'failed')),
                               end=ended.strftime('%Y-%m-%d %H:%M:%S'), rc=rc,
                               duration=round((ended - started).total_seconds(), 1))
 
 
 @app.route('/api/cron_run_all', methods=['POST'])
 def api_cron_run_all():
-    """功能：后台整体单次执行 run_daily_stock_tasks.sh（33 步全流程）。
+    """功能：后台整体单次执行 run_daily_stock_tasks.sh（35 步全流程）。
 
     方法：POST
     参数：无
@@ -6605,7 +6609,7 @@ def api_kline_range():
 
     方法：GET
     参数：query/body 参数 code、start、end
-    返回：JSON {ts_code, stock_name, klines, basic, error}"""
+    返回：JSON {ts_code, stock_name, klines, vols, amounts, marks, basic, error}"""
     code = request.args.get('code', '').strip()
     start = request.args.get('start', '').strip()
     end = request.args.get('end', '').strip()
@@ -6632,7 +6636,7 @@ def api_kline_range():
     if not rows:
         return jsonify({'error': f'未找到 {code} 的行情数据'}), 404
 
-    klines = []
+    klines, vols, amounts = [], [], []
     for r in rows:
         klines.append({
             'date': _fmt_date(r['trade_date']),
@@ -6642,6 +6646,8 @@ def api_kline_range():
             'pct_chg': r['pct_chg'],
             'circ_mv': r['circ_mv'],   # 当日流通市值（万元），用于换手率
         })
+        vols.append(r['vol'])
+        amounts.append(r['amount'])   # 千元
 
     # 查股票名称
     name_rows = query_db("SELECT stock_name FROM stock_info_t WHERE ts_code = %s", (code,))
@@ -6668,6 +6674,9 @@ def api_kline_range():
         'ts_code': code,
         'stock_name': stock_name,
         'klines': klines,
+        'vols': vols,
+        'amounts': amounts,
+        'marks': [],          # 区间视图不叠加策略命中标记
         'basic': basic,
     })
 

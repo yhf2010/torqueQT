@@ -991,12 +991,12 @@ CREATE TABLE IF NOT EXISTS `public_fund_stock_t` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
--- Table structure for table `fund_share_t`
+-- Table structure for table `public_fund_share_t`
 --
 
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE IF NOT EXISTS `fund_share_t` (
+CREATE TABLE IF NOT EXISTS `public_fund_share_t` (
   `ts_code` varchar(12) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '基金代码',
   `trade_date` varchar(8) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '交易(变动)日期',
   `fd_share` decimal(24,4) DEFAULT NULL COMMENT '基金份额(万份)',

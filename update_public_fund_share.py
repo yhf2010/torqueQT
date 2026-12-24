@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-基金规模（份额）数据更新任务 (update_fund_share.py)
+基金规模（份额）数据更新任务 (update_public_fund_share.py)
 
 数据来源（Tushare）：
   基金规模数据: https://tushare.pro/document/2?doc_id=207  (fund_share)
@@ -10,14 +10,14 @@
 接口返回 ts_code / trade_date / fd_share(万份) / fund_type / market，
 按 trade_date + market 查询时单次最多约 3000 行，全市场需 offset/limit 分页。
 
-写入 fund_share_t 表（主键 ts_code + trade_date，REPLACE INTO 幂等），
+写入 public_fund_share_t 表（主键 ts_code + trade_date，REPLACE INTO 幂等），
 供「基金和ETF专区 - 公募基金」页面展示各基金最新份额。
 
 用法：
-  .venv/bin/python update_fund_share.py                        # 最近交易日，场外+沪深场内全量
-  .venv/bin/python update_fund_share.py --date 20260930        # 指定日期
-  .venv/bin/python update_fund_share.py --markets O            # 只同步场外基金
-  .venv/bin/python update_fund_share.py --ts-code 011613.OF    # 单只基金全部历史份额
+  .venv/bin/python update_public_fund_share.py                        # 最近交易日，场外+沪深场内全量
+  .venv/bin/python update_public_fund_share.py --date 20260930        # 指定日期
+  .venv/bin/python update_public_fund_share.py --markets O            # 只同步场外基金
+  .venv/bin/python update_public_fund_share.py --ts-code 011613.OF    # 单只基金全部历史份额
 """
 
 import argparse
@@ -38,7 +38,7 @@ API_SLEEP = 0.5
 DEFAULT_MARKETS = ('O', 'SH', 'SZ')   # O 场外基金，SH/SZ 场内基金（含 ETF）
 
 CREATE_SQL = """
-CREATE TABLE IF NOT EXISTS fund_share_t (
+CREATE TABLE IF NOT EXISTS public_fund_share_t (
     ts_code      VARCHAR(12)   NOT NULL COMMENT '基金代码',
     trade_date   VARCHAR(8)    NOT NULL COMMENT '交易(变动)日期',
     fd_share     DECIMAL(24,4) DEFAULT NULL COMMENT '基金份额(万份)',
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS fund_share_t (
 """
 
 INSERT_SQL = """
-REPLACE INTO fund_share_t (ts_code, trade_date, fd_share, fund_type, market)
+REPLACE INTO public_fund_share_t (ts_code, trade_date, fd_share, fund_type, market)
 VALUES (%s, %s, %s, %s, %s)
 """
 
@@ -60,7 +60,7 @@ def ensure_table(conn):
     with conn.cursor() as cur:
         cur.execute(CREATE_SQL)
     conn.commit()
-    print('✅ 表 fund_share_t 已就绪')
+    print('✅ 表 public_fund_share_t 已就绪')
 
 
 def _num(v):
@@ -97,7 +97,7 @@ def fetch_page(pro, offset, limit, trade_date=None, market=None, ts_code=None):
 
 
 def save_rows(conn, df):
-    """把一页数据写入 fund_share_t，返回写入行数。"""
+    """把一页数据写入 public_fund_share_t，返回写入行数。"""
     if df is None or df.empty:
         return 0
     rows = []
@@ -179,7 +179,7 @@ def pick_latest_date(pro, market, max_lookback=45):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='获取基金规模(份额)数据并写入 fund_share_t')
+    parser = argparse.ArgumentParser(description='获取基金规模(份额)数据并写入 public_fund_share_t')
     parser.add_argument('--date', help='指定交易日期 YYYYMMDD（默认最近交易日）')
     parser.add_argument('--markets', default=','.join(DEFAULT_MARKETS),
                         help=f'市场代码，逗号分隔（默认 {",".join(DEFAULT_MARKETS)}）')
@@ -208,11 +208,16 @@ def main():
             print(f'🎉 完成：{pages} 页 / {total} 条')
             return
 
-        trade_date = args.date or pick_latest_date(pro, 'O')
         markets = [m.strip().upper() for m in args.markets.split(',') if m.strip()]
-        print(f'📅 交易日期: {trade_date}　📂 市场: {", ".join(markets)}')
+        print(f'📅 交易日期: {args.date or "各市场自动探测"}　📂 市场: {", ".join(markets)}')
         grand_total = 0
         for market in markets:
+            # 各市场披露节奏不同（场外份额多在季末、场内几乎每日更新），
+            # 日期必须按市场分别探测，否则会拿场外的滞后日期去写场内数据
+            trade_date = args.date or pick_latest_date(pro, market)
+            if not trade_date:
+                print(f'⚠️  market={market} 未找到可用交易日期，跳过')
+                continue
             print(f'⬇️  拉取 {trade_date} market={market} 的基金份额 ...')
             total, pages = sync_by_date(conn, pro, trade_date, market,
                                         page_size, args.max_pages)

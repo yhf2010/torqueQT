@@ -228,8 +228,8 @@ def compute_boll(df, adj_last_map, cal_ord, ddof=0,
     if df.empty:
         return pd.DataFrame(), stat
 
-    # 前复权
-    df['close_qfq'] = df['close'] * df['adj_last'] / df['qfq_adj_factor']
+    # 前复权：原始价 × 当日累计复权因子 ÷ 最新累计复权因子（锚定最新价）
+    df['close_qfq'] = df['close'] * df['qfq_adj_factor'] / df['adj_last']
     df = df.sort_values(['ts_code', 'trade_date']).reset_index(drop=True)
 
     g = df.groupby('ts_code', sort=False)
@@ -447,6 +447,12 @@ def main():
             # 因子变化股：清空其历史后全量重算；其余按区间增量
             rebuild = [c for c in batch if c in changed]
             if rebuild and opts["mode"] != "full":
+                # 这些股票要按全历史重算，必须补读全历史（fetch_start 只回看 NEED_BARS 根，
+                # 若直接用增量数据重写，删掉的历史将永久缺失）
+                df_rebuild = load_daily(conn, rebuild, None, cal_end)
+                if not df_rebuild.empty:
+                    df = pd.concat([df[~df['ts_code'].isin(rebuild)], df_rebuild],
+                                   ignore_index=True)
                 delete_range(conn, rebuild, cal[0], cal[-1])
 
             out_all, st = compute_boll(

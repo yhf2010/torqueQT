@@ -64,9 +64,11 @@ _BATCH_MARK = re.compile(
 _BATCH_TRANSITION = re.compile(
     r'第[一二三四五六七八九十\d]+批任务完成，\s*开始第(?P<next>[一二三四五六七八九十\d]+)批任务'
 )
-# 失败重试：任务 update_stock_daily.py 执行失败，60 秒后进行第 1 次自动重试
+# 失败重试：任务 update_stock_daily.py 执行失败，60 秒后进行第 1/3 次自动重试
+# 脚本已改为最多重试 MAX_RETRY_TIMES 次（日志形如 第 1/3 次），历史日志无 /N 也能兼容
 _CRON_RETRY = re.compile(
-    r'^任务\s+(?P<script>[\w.]+\.py)\s+执行失败[，,]\s*\d+\s*秒后进行第\s*(?P<num>\d+)\s*次自动重试'
+    r'^任务\s+(?P<script>[\w.]+\.py)\s+执行失败[，,]\s*\d+\s*秒后进行第\s*(?P<num>\d+)'
+    r'(?:/(?P<max>\d+))?\s*次自动重试'
 )
 
 
@@ -112,7 +114,10 @@ def _load_task_names():
                 # 注释行：# 步骤N：任务名称
                 m = re.match(r'^#\s*步骤\d+[：:]\s*(.+)$', stripped)
                 if m:
-                    current_name = m.group(1).strip()
+                    # 去掉注释里的补充说明括号，避免任务名变成
+                    # “个股布林轨BOLL（基于 stock_daily_t 自算：前复权 + 20根窗口 ...）”
+                    current_name = re.sub(r'[（(][^（()）]*[)）]\s*$', '',
+                                          m.group(1)).strip() or m.group(1).strip()
                     continue
                 # 非注释行：查找脚本名
                 if current_name:
@@ -225,6 +230,7 @@ def _task_manifest_entry(t):
         'end': t.get('end'),
         'duration': t.get('duration'),
         'retry': t.get('retry'),
+        'retry_max': t.get('retry_max'),
         'detail_log': t.get('detail_log'),
     }
 
@@ -271,13 +277,24 @@ def _run_marked_finished(run_id):
         return False
 
 
+def _pid_alive(pid):
+    """pid 对应进程是否仍存活（0 号信号探测；无权限说明进程存在）。"""
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def cron_run_alive(run_id=None, log_mtime=None):
     """编排脚本是否真的还在运行。
 
     判定顺序：
       1. pid 文件里的 run_id 与当前日志不一致 → 是另一轮的标记，本轮已不在；
       2. 已写入本轮结束标记 → 已退出（正常结束或任务失败 exit）；
-      3. 有 pid 文件 → 以心跳文件时间（2 分钟）为准；
+      3. 有 pid 文件 → 心跳 2 分钟内刷新且该 pid 仍存活；
       4. 老版本脚本生成的日志没有 pid/心跳 → 退化为「日志 15 分钟内仍有写入」。
     进程被中断（kill/崩溃/关机）后以上条件都会失效，页面因此不会再永久显示“运行中”。
     """
@@ -288,12 +305,26 @@ def cron_run_alive(run_id=None, log_mtime=None):
         return False
     if pid is not None:
         try:
-            return (time.time() - os.path.getmtime(HEARTBEAT_FILE)) <= RUN_ALIVE_SECONDS
+            fresh = (time.time() - os.path.getmtime(HEARTBEAT_FILE)) <= RUN_ALIVE_SECONDS
         except OSError:
             return False
+        # 心跳由子 shell 刷新，父进程被 kill -9 时两者会一起消失；
+        # 但休眠/挂起会让心跳暂停，再核对 pid 存活可避免把仍在跑的批次误判为已中断
+        return fresh and _pid_alive(pid)
     if log_mtime is None:
         return False
     return (time.time() - log_mtime) <= LEGACY_STALE_SECONDS
+
+
+def alive_run_id():
+    """当前确实在运行的批次 run_id；没有存活批次时返回 None。
+
+    供 close_stale_runs 使用：只有真的没有批次在跑时才允许无差别收尾 running 记录。
+    """
+    _, run_id = read_run_pid()
+    if not run_id:
+        return None
+    return run_id if cron_run_alive(run_id) else None
 
 
 def cron_run_in_progress():
@@ -392,7 +423,12 @@ def parse_cron_run():
     if not os.path.isdir(CRON_LOG_DIR):
         return _manifest_only_result(manifest, log_dir_exists=False)
 
-    mains = sorted(glob.glob(os.path.join(CRON_LOG_DIR, 'daily_stock_*.log')))
+    # 只认本轮运行的正式日志：daily_stock_YYYYMMDD_HHMMSS.log
+    # 必须排除 daily_stock_skipped_YYYYMMDD.log（跳过记录），否则按文件名排序时
+    # 's' > 数字，跳过日志会永远排在最后并被当成主日志，导致 run_id 为空、33 步全显示待运行
+    _MAIN_LOG_RE = re.compile(r'^daily_stock_\d{8}_\d{6}\.log$')
+    mains = sorted(p for p in glob.glob(os.path.join(CRON_LOG_DIR, 'daily_stock_*.log'))
+                   if _MAIN_LOG_RE.match(os.path.basename(p)))
     if not mains:
         return _manifest_only_result(manifest, log_dir_exists=True)
 
@@ -476,7 +512,10 @@ def parse_cron_run():
             if mr:
                 idx = pending_script.get(mr.group('script'))
                 if idx is not None:
-                    tasks[idx].update(status='retrying', retry=int(mr.group('num')))
+                    tasks[idx].update(status='retrying',
+                                      retry=int(mr.group('num')),
+                                      retry_max=(int(mr.group('max'))
+                                                 if mr.group('max') else None))
                 continue
 
     detail_logs = _match_detail_logs([t['name'] for t in tasks], run_id)

@@ -173,7 +173,7 @@
       </thead>
       <tbody id="fundBody"></tbody>
     </table>
-    <div id="emptyTip">暂无数据，请先运行 <code>update_public_fund.py</code> 拉取公募基金数据</div>
+    <div id="emptyTip">暂无数据，请先运行 <code>update_public_fund_stock.py</code> 拉取公募基金数据</div>
     <div class="footnote" id="footnote"></div>
     <div class="pager" id="pager"></div>
     <div class="pager-info" id="pagerInfo"></div>
@@ -227,7 +227,7 @@ function loadData(page) {
     renderRows(d.funds || []);
     renderPager();
     document.getElementById('footnote').textContent =
-      `共 ${_total} 条 · 持仓来自 public_fund_stock_t（报告期 ${fmtDate(d.period)}） · 份额来自 fund_share_t`;
+      `共 ${_total} 条 · 持仓来自 public_fund_stock_t（报告期 ${fmtDate(d.period)}） · 份额来自 public_fund_share_t`;
   }).catch(err => alert('加载失败: ' + err));
 }
 

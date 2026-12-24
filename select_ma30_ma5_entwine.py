@@ -147,7 +147,7 @@ def _filter_ma30_slope(ctx):
 
 
 def _filter_ma5_dev(ctx):
-    """最近 30 个交易日 MA5 偏离 MA30 全程在 -10% ~ +10% 之间。"""
+    """最近 30 个交易日 MA5 偏离 MA30 全程在 -5% ~ +5% 之间。"""
     if ctx['dev_max'] is None or ctx['dev_min'] is None:
         return False
     return ctx['dev_min'] >= C4_DEV_MIN and ctx['dev_max'] <= C4_DEV_MAX

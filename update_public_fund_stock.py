@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-公募基金持仓数据更新任务 (update_public_fund.py)
+公募基金持仓数据更新任务 (update_public_fund_stock.py)
 
 数据来源（Tushare）：
   公募基金持仓数据: https://tushare.pro/document/2?doc_id=121  (fund_portfolio)
@@ -15,11 +15,11 @@
 public_fund_stock_t 主键 (fund_code, end_date, symbol)，同一基金同一报告期同一股票的更正数据会覆盖。
 
 用法：
-  .venv/bin/python update_public_fund.py                      # 基金列表 + 最近一个已完成报告期持仓
-  .venv/bin/python update_public_fund.py --period 20260930    # 指定报告期
-  .venv/bin/python update_public_fund.py --periods 4          # 回补最近 4 个报告期
-  .venv/bin/python update_public_fund.py --skip-basic         # 只更新持仓，不更新基金基础信息
-  .venv/bin/python update_public_fund.py --limit 2000 --max-pages 2   # 调试（限制页数）
+  .venv/bin/python update_public_fund_stock.py                      # 基金列表 + 最近一个已完成报告期持仓
+  .venv/bin/python update_public_fund_stock.py --period 20260930    # 指定报告期
+  .venv/bin/python update_public_fund_stock.py --periods 4          # 回补最近 4 个报告期
+  .venv/bin/python update_public_fund_stock.py --skip-basic         # 只更新持仓，不更新基金基础信息
+  .venv/bin/python update_public_fund_stock.py --limit 2000 --max-pages 2   # 调试（限制页数）
 """
 
 import argparse

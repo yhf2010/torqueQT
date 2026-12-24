@@ -277,13 +277,13 @@ function fmtDuration(sec) {
   return m + ' 分 ' + s + ' 秒';
 }
 function clock(ts) { return ts ? esc(ts.slice(11)) : '<span class="muted">-</span>'; }
-function statusBadge(st, retry) {
+function statusBadge(st, retry, retryMax) {
   if (st === 'success') return '<span class="badge success">成功</span>';
   if (st === 'failed') return '<span class="badge failed">失败</span>';
   if (st === 'aborted') return '<span class="badge aborted">已中断</span>';
   if (st === 'pending') return '<span class="badge pending">待运行</span>';
   if (st === 'retrying') return '<span class="badge retrying">重试中'
-    + (retry ? '（第 ' + retry + ' 次）' : '') + '</span>';
+    + (retry ? '（第 ' + retry + (retryMax ? '/' + retryMax : '') + ' 次）' : '') + '</span>';
   return '<span class="badge running">运行中</span>';
 }
 
@@ -449,7 +449,7 @@ function render(d) {
     + '<td class="left"><span class="script">' + esc(t.task_name || t.name) + '</span>'
     + (t.task_name ? '<div class="script-file">' + esc(t.name) + '</div>' : '') + '</td>'
     + '<td><span class="phase">' + esc(t.phase || '-') + '</span></td>'
-    + '<td>' + statusBadge(eff.status, t.retry) + '</td>'
+    + '<td>' + statusBadge(eff.status, t.retry, t.retry_max) + '</td>'
     + '<td>' + clock(eff.start) + '</td>'
     + '<td>' + (eff.end ? clock(eff.end)
         : (eff.status === 'running' && eff.start ? '<span class="muted">运行中…</span>' : '<span class="muted">-</span>')) + '</td>'
@@ -668,7 +668,12 @@ function renderRunAll(st) {
     btn.disabled = true;
     btn.textContent = '全量任务执行中…';
     html = '<span class="ms-running">执行中…</span> 开始于 ' + esc((st.start || '').slice(11))
-      + '（33 个步骤按序执行，进度可看下表）';
+      + '（35 个步骤按序执行，单步失败最多重试 3 次，进度可看下表）';
+  } else if (st.status === 'skipped') {
+    btn.disabled = false;
+    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
+    html = '<span class="ms-running">⏭ 已跳过</span> 上一轮任务仍在运行，本次未执行'
+      + '（退出码 ' + (st.rc || 3) + '），检测于 ' + esc((st.end || '').slice(11));
   } else {
     btn.disabled = false;
     btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
