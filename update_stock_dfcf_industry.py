@@ -19,6 +19,7 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_get_dfcf_industry import get_stock_boards
+from module_industry_tag_merge import merge_tag
 
 # 每次请求间隔（秒），避免被东财限流
 REQUEST_INTERVAL = 0.15
@@ -42,6 +43,12 @@ UPSERT_SQL = """
 INSERT INTO stock_dfcf_industry_t (ts_code, board_code, board_name)
 VALUES (%s, %s, %s)
 ON DUPLICATE KEY UPDATE board_name = VALUES(board_name)
+"""
+
+DEDUPE_SQL = """
+DELETE d1 FROM stock_dfcf_industry_t d1
+INNER JOIN stock_dfcf_industry_t d2
+        ON d1.ts_code = d2.ts_code AND d1.board_name = d2.board_name AND d1.id > d2.id
 """
 
 
@@ -121,7 +128,8 @@ def main():
                 failed += 1
             else:
                 for bc, bn in boards:
-                    batch.append((ts_code, bc, bn))
+                    # 同义板块名归一化为合并后标签（规则见 module_industry_tag_merge.py）
+                    batch.append((ts_code, bc, merge_tag(bn)))
                     total_boards += 1
 
             # 批量入库
@@ -141,6 +149,14 @@ def main():
             with connection.cursor() as cursor:
                 cursor.executemany(UPSERT_SQL, batch)
             connection.commit()
+
+        # 合并标签后，同一股票可能出现多条同名板块（不同 board_code），
+        # 行业热度按 board_name 聚合会重复计数，这里只保留最早一条
+        with connection.cursor() as cursor:
+            cursor.execute(DEDUPE_SQL)
+            removed = cursor.rowcount
+        connection.commit()
+        print(f"  同名板块去重删除: {removed} 条")
 
         print("\n" + "=" * 60)
         print(f"🎉 完成！共 {len(all_codes)} 只股票，{total_boards} 条板块记录，{failed} 只获取失败")

@@ -829,6 +829,85 @@ def _load_holding_rows(period):
     return rows
 
 
+# 基金重仓名单缓存：最新报告期公募基金持仓占流通股本合计超过阈值的股票（TTL 10 分钟）
+# 供 K 线行业标签栏补【基金重仓】标签使用；直接按 symbol 聚合，避免拉全量持仓明细
+FUND_HEAVY_RATIO = 25.0
+_FUND_HEAVY_CACHE = {'ts': 0.0, 'codes': frozenset()}
+_FUND_HEAVY_TTL = 600
+
+
+def _fund_heavy_codes():
+    """功能：返回最新报告期公募基金持仓占流通股本合计 > FUND_HEAVY_RATIO 的股票代码集合。
+
+    方法：public_fund_stock_t 按 symbol 分组求 SUM(stk_float_ratio)，结果缓存 10 分钟。
+    返回：set[str]，如 {'300308.SZ', ...}；查询异常时返回空集合（不影响 K 线主流程）。"""
+    now = time.time()
+    if now - _FUND_HEAVY_CACHE['ts'] < _FUND_HEAVY_TTL:
+        return _FUND_HEAVY_CACHE['codes']
+    codes = set()
+    try:
+        r = query_db("SELECT MAX(end_date) AS d FROM public_fund_stock_t")
+        period = (r[0]['d'] if r else None)
+        if period:
+            rows = query_db(
+                "SELECT symbol FROM public_fund_stock_t WHERE end_date = %s "
+                "GROUP BY symbol HAVING SUM(stk_float_ratio) > %s",
+                (period, FUND_HEAVY_RATIO)) or []
+            codes = {row['symbol'] for row in rows if row.get('symbol')}
+    except Exception:
+        codes = set()
+    _FUND_HEAVY_CACHE.update({'ts': now, 'codes': codes})
+    return codes
+
+
+@app.route('/api/public_fund_industry_share')
+def api_public_fund_industry_share():
+    """功能：按行业汇总某报告期公募基金持股市值，供机构持仓页饼图使用。
+
+    方法：GET
+    参数：query 参数 period、top
+          period：报告期（默认 public_fund_stock_t 最新报告期）
+          top   ：饼图展示的行业数量（默认 12，范围 3~30，其余合并为“其他”）
+    返回：JSON {error, period, total_mkv_yi, items}
+          items: [{industry, mkv_yi, ratio}]，按持股市值降序；
+          mkv_yi 为各行业持股市值合计（亿元），ratio 为占全部持仓市值比例（%）。
+    说明：复用 _load_holding_rows 的聚合结果（内存缓存 10 分钟），仅在内存中按行业累加。"""
+    period = (request.args.get('period') or '').strip()
+    try:
+        top = min(30, max(3, int(request.args.get('top') or 12)))
+    except ValueError:
+        top = 12
+
+    try:
+        if not period:
+            r = query_db("SELECT MAX(end_date) AS d FROM public_fund_stock_t")
+            period = (r[0]['d'] if r else None)
+            if not period:
+                return jsonify({'period': None, 'total_mkv_yi': 0, 'items': []})
+        rows = _load_holding_rows(period)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+    agg = {}
+    for r in rows:
+        ind = (r.get('industry') or '').strip() or '未分类'
+        agg[ind] = agg.get(ind, 0.0) + (r.get('total_mkv_yi') or 0.0)
+
+    total = round(sum(agg.values()), 2)
+    ordered = sorted(agg.items(), key=lambda kv: kv[1], reverse=True)
+    head, tail = ordered[:top], ordered[top:]
+
+    def _ratio(v):
+        return round(v / total * 100, 2) if total else 0
+
+    items = [{'industry': k, 'mkv_yi': round(v, 2), 'ratio': _ratio(v)} for k, v in head]
+    if tail:
+        rest = sum(v for _, v in tail)
+        items.append({'industry': '其他(%d个行业)' % len(tail),
+                      'mkv_yi': round(rest, 2), 'ratio': _ratio(rest)})
+    return jsonify({'period': period, 'total_mkv_yi': total, 'items': items})
+
+
 @app.route('/backtest')
 def backtest_page():
     """功能：策略选股结果查询页面。
@@ -4920,6 +4999,10 @@ def api_kline():
         if len(industries) >= 10:
             break
     industry = industries[0] if industries else None
+    # 公募基金持仓占流通股本合计超过 25% 视为基金重仓：补一个【基金重仓】标签（红色由前端统一样式标注）
+    # 行业板块列表里若已有“基金重仓”则不重复追加
+    if '基金重仓' not in industries and code in _fund_heavy_codes():
+        industries.insert(0, '基金重仓')
     # 十大股东/十大流通股东中是否有社保基金持股（用于 K 线行业标签栏）
     holder_tags = []
     try:

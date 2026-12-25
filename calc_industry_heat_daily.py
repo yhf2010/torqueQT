@@ -30,6 +30,7 @@ from datetime import datetime, timedelta
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
+from module_industry_tag_merge import merge_tag
 
 
 def get_target_date():
@@ -92,7 +93,9 @@ BOARD_WHITELIST_CSV = os.path.join(
 
 
 def load_board_whitelist():
-    """从行业板块.csv 加载板块名称集合，文件不存在时返回 None（不过滤）。"""
+    """从行业板块.csv 加载板块名称集合，文件不存在时返回 None（不过滤）。
+
+    CSV 里是东财原始板块名，需按合并规则转换后才能与 stock_dfcf_industry_t.board_name 匹配。"""
     if not os.path.exists(BOARD_WHITELIST_CSV):
         return None
     import csv
@@ -102,8 +105,8 @@ def load_board_whitelist():
         for row in reader:
             nm = (row.get('board_name') or '').strip()
             if nm:
-                names.add(nm)
-    print(f"  板块白名单: {len(names)} 个（来源 {BOARD_WHITELIST_CSV}）")
+                names.add(merge_tag(nm))
+    print(f"  板块白名单: {len(names)} 个（合并后，来源 {BOARD_WHITELIST_CSV}）")
     return names
 
 

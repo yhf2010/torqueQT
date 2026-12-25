@@ -1920,9 +1920,14 @@ function ensureTitleStyle() {
     'color:#e8edf5;background:rgba(255,255,255,.1);' +
     'border:1px solid rgba(255,255,255,.18);}' +
     '.km-ind-panel .km-ind-panel-tag.is-holder{color:#ff6b81;' +
+    'background:rgba(225,29,72,.2);border-color:rgba(244,63,94,.55);font-weight:600;}' +
+    // 机构重仓 / 基金重仓 这类资金面标签用红色突出
+    '.km-ind-panel .km-ind-panel-tag.is-hot{color:#ff6b81;' +
     'background:rgba(225,29,72,.2);border-color:rgba(244,63,94,.55);font-weight:600;}';
   document.head.appendChild(st);
 }
+// 资金面标签：红底红字突出显示（行业板块中若含这些名称）
+var HOT_INDUSTRY_TAGS = ['机构重仓', '基金重仓'];
 function escapeTitleHtml(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1960,7 +1965,8 @@ function renderTitle(el, name, code, industry, holderTags) {
       return '<span class="km-ind-panel-tag is-holder">' + escapeTitleHtml(nm) + '</span>';
     }).join('');
     var tags = list.map(function (nm) {
-      return '<span class="km-ind-panel-tag">' + escapeTitleHtml(nm) + '</span>';
+      var cls = HOT_INDUSTRY_TAGS.indexOf(nm) >= 0 ? ' is-hot' : '';
+      return '<span class="km-ind-panel-tag' + cls + '">' + escapeTitleHtml(nm) + '</span>';
     }).join('');
     html += '<span class="km-ind-panel-right">' +
       '<span class="km-ind-panel-lb">' + (list.length ? '行业板块' : '标签') + '</span>' +
