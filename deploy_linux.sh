@@ -3,9 +3,9 @@
 # 力矩量化选股平台 - Linux 一键部署脚本
 # 适配系统: Ubuntu 20.04+ / Debian 11+ (systemd + apt)
 # Python 要求: >= 3.8（Ubuntu 20.04 自带 3.8，Debian 11 自带 3.9 即可）
-# 使用方式: sudo bash linux_deploy.sh
-# 可选: PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple sudo -E bash linux_deploy.sh
-# 可选: BACKFILL_DAYS=0 sudo -E bash linux_deploy.sh   # 跳过部署时的历史数据回补
+# 使用方式: sudo bash deploy_linux.sh
+# 可选: PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple sudo -E bash deploy_linux.sh
+# 可选: BACKFILL_DAYS=0 sudo -E bash deploy_linux.sh   # 跳过部署时的历史数据回补
 # ============================================================================
 set -e
 trap 'err "部署中断：第 ${LINENO} 行执行失败，请查看上方日志"' ERR

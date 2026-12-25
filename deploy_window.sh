@@ -2,9 +2,9 @@
 # ============================================================================
 # 力矩量化选股平台 - Windows 一键部署脚本
 # 运行环境: Windows 10/11 + Git Bash（右键“以管理员身份运行”后执行）
-# 使用方式: 在 Git Bash 中执行  bash window_deploy.sh
-# 可选: PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash window_deploy.sh
-# 可选: BACKFILL_DAYS=0 bash window_deploy.sh   # 跳过部署时的历史数据回补
+# 使用方式: 在 Git Bash 中执行  bash deploy_window.sh
+# 可选: PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash deploy_window.sh
+# 可选: BACKFILL_DAYS=0 bash deploy_window.sh   # 跳过部署时的历史数据回补
 # ============================================================================
 set -e
 trap 'err "部署中断：第 ${LINENO} 行执行失败，请查看上方日志"' ERR
@@ -450,4 +450,4 @@ echo "  2. MySQL root 密码需与脚本配置一致（默认 ${MYSQL_ROOT_PASSW
 echo "  3. 首次运行定时任务需联网拉取 tushare/akshare 数据"
 echo "  4. 重复执行本脚本不会清空已有数据（缺表建表、缺列补列）"
 echo "  5. 步骤 6 会用 run_update_history.py 回补最近 ${BACKFILL_DAYS} 天数据（较耗时）；"
-echo "     BACKFILL_DAYS=0 bash window_deploy.sh 可跳过"
+echo "     BACKFILL_DAYS=0 bash deploy_window.sh 可跳过"

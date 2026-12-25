@@ -1921,13 +1921,14 @@ function ensureTitleStyle() {
     'border:1px solid rgba(255,255,255,.18);}' +
     '.km-ind-panel .km-ind-panel-tag.is-holder{color:#ff6b81;' +
     'background:rgba(225,29,72,.2);border-color:rgba(244,63,94,.55);font-weight:600;}' +
-    // 机构重仓 / 基金重仓 这类资金面标签用红色突出
+    // 「机构重仓 / 基金重仓 / 社保持股」用红色突出（其余标签不标红）
     '.km-ind-panel .km-ind-panel-tag.is-hot{color:#ff6b81;' +
     'background:rgba(225,29,72,.2);border-color:rgba(244,63,94,.55);font-weight:600;}';
   document.head.appendChild(st);
 }
-// 资金面标签：红底红字突出显示（行业板块中若含这些名称；合并口径下为「资金面标签」）
-var HOT_INDUSTRY_TAGS = ['机构重仓', '基金重仓', '资金面标签'];
+// 行业/股东标签标红名单：只有「机构重仓」「基金重仓」「社保持股」三个标签用红底红字，
+// 其余标签（含聚合后的「资金面标签」）一律用灰色普通样式
+var RED_HIGHLIGHT_TAGS = ['机构重仓', '基金重仓', '社保持股', '社保持仓'];
 function escapeTitleHtml(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1962,10 +1963,11 @@ function renderTitle(el, name, code, industry, holderTags) {
   var html = '<span class="km-ind-panel-title">' + escapeTitleHtml(text) + '</span>';
   if (list.length || holders.length) {
     var htags = holders.map(function (nm) {
-      return '<span class="km-ind-panel-tag is-holder">' + escapeTitleHtml(nm) + '</span>';
+      var hcls = RED_HIGHLIGHT_TAGS.indexOf(nm) >= 0 ? ' is-holder' : '';
+      return '<span class="km-ind-panel-tag' + hcls + '">' + escapeTitleHtml(nm) + '</span>';
     }).join('');
     var tags = list.map(function (nm) {
-      var cls = HOT_INDUSTRY_TAGS.indexOf(nm) >= 0 ? ' is-hot' : '';
+      var cls = RED_HIGHLIGHT_TAGS.indexOf(nm) >= 0 ? ' is-hot' : '';
       return '<span class="km-ind-panel-tag' + cls + '">' + escapeTitleHtml(nm) + '</span>';
     }).join('');
     html += '<span class="km-ind-panel-right">' +

@@ -27,16 +27,16 @@
 
 ```bash
 # 项目上传到服务器任意目录后执行
-sudo bash linux_deploy.sh
+sudo bash deploy_linux.sh
 
 # 可选：指定 PyPI 镜像
-PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple sudo -E bash linux_deploy.sh
+PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple sudo -E bash deploy_linux.sh
 
 # 可选：跳过部署时的历史数据回补（默认回补 300 天）
-BACKFILL_DAYS=0 sudo -E bash linux_deploy.sh
+BACKFILL_DAYS=0 sudo -E bash deploy_linux.sh
 ```
 
-脚本可重复执行（幂等）。可在 [linux_deploy.sh](linux_deploy.sh) 顶部「配置区」修改：运行用户 `myfirstqt`、部署目录 `/opt/<APP_NAME>`、MySQL root 密码、库名、端口 `5000`、定时表达式 `0 17 * * 1-5`（工作日 17:00）。
+脚本可重复执行（幂等）。可在 [deploy_linux.sh](deploy_linux.sh) 顶部「配置区」修改：运行用户 `myfirstqt`、部署目录 `/opt/<APP_NAME>`、MySQL root 密码、库名、端口 `5000`、定时表达式 `0 17 * * 1-5`（工作日 17:00）。
 
 脚本共 8 步：
 
@@ -108,16 +108,16 @@ Windows 支持 Git Bash 一键部署，也可按下文手动部署。
 
 ```bash
 # 以管理员身份打开 Git Bash，进入项目目录后执行
-bash window_deploy.sh
+bash deploy_window.sh
 
 # 可选：指定 PyPI 镜像
-PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash window_deploy.sh
+PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash deploy_window.sh
 
 # 可选：跳过部署时的历史数据回补（默认回补 200 天）
-BACKFILL_DAYS=0 bash window_deploy.sh
+BACKFILL_DAYS=0 bash deploy_window.sh
 ```
 
-脚本可重复执行。配置区在 [window_deploy.sh](window_deploy.sh) 顶部，可改：`INSTALL_DIR`（默认 `C:\myFirstQT`）、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
+脚本可重复执行。配置区在 [deploy_window.sh](deploy_window.sh) 顶部，可改：`INSTALL_DIR`（默认 `C:\myFirstQT`）、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
 
 执行内容：检查 Python/MySQL → 建 `.venv` 并安装依赖 → 用 `init_stock_daily_db/stock_daily_db_ddl.sql` 建库建表并初始化默认账号 `luckboy/luckboy123` → 回补历史数据 → 通过 `schtasks` 注册两个计划任务（`myFirstQT-app` 开机启动应用，`myFirstQT-daily` 工作日 18:00 执行每日任务）→ 启动应用并做健康检查。
 
@@ -200,19 +200,19 @@ macOS 支持 Homebrew + launchd 一键部署。**不要用 `sudo` 运行**：Hom
 
 ```bash
 # 在项目根目录执行
-bash mac_deploy.sh
+bash deploy_mac.sh
 
 # 可选：指定 PyPI 镜像
-PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash mac_deploy.sh
+PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash deploy_mac.sh
 
 # 可选：跳过部署时的历史数据回补（默认回补 200 天）
-BACKFILL_DAYS=0 bash mac_deploy.sh
+BACKFILL_DAYS=0 bash deploy_mac.sh
 
 # 可选：自定义部署目录 / 每日执行时间
-INSTALL_DIR=$HOME/quant DAILY_TIME=17:30 bash mac_deploy.sh
+INSTALL_DIR=$HOME/quant DAILY_TIME=17:30 bash deploy_mac.sh
 ```
 
-脚本可重复执行（幂等）。可在 [mac_deploy.sh](mac_deploy.sh) 顶部「配置区」修改：部署目录 `INSTALL_DIR`（默认 `$HOME/myFirstQT`）、`APP_HOST=127.0.0.1`、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
+脚本可重复执行（幂等）。可在 [deploy_mac.sh](deploy_mac.sh) 顶部「配置区」修改：部署目录 `INSTALL_DIR`（默认 `$HOME/myFirstQT`）、`APP_HOST=127.0.0.1`、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
 
 脚本共 8 步：
 

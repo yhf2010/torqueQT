@@ -164,6 +164,7 @@ BATCH_NAMES = {
 }
 
 _heartbeat_stop = threading.Event()
+_heartbeat_thread = None          # 心跳线程句柄：退出前 join，避免它把已删除的心跳文件重新建出来
 _log_lock = threading.Lock()
 
 
@@ -215,12 +216,16 @@ def _touch(path):
 def _heartbeat_loop():
     while not _heartbeat_stop.is_set():
         _touch(HEARTBEAT_FILE)
-        _heartbeat_stop.wait(30)
+        if _heartbeat_stop.wait(30):    # 已请求退出：不再刷新心跳，避免清理后又建出文件
+            break
 
 
 def cleanup_run_state():
-    """退出清理：停心跳、写结束标记、删 pid/心跳、释放锁。"""
+    """退出清理：停心跳（等线程真正退出）、写结束标记、删 pid/心跳、释放锁。"""
     _heartbeat_stop.set()
+    # 必须先 join 再删文件：否则线程可能正卡在 _touch 里，删除后又被它重新创建出心跳文件
+    if _heartbeat_thread is not None and _heartbeat_thread.is_alive():
+        _heartbeat_thread.join(timeout=5)
     try:
         with open(FINISHED_FILE, 'w', encoding='utf-8') as f:
             f.write(RUN_ID + '\n')
@@ -282,7 +287,7 @@ def run_script_once(script, args):
         return False
 
 
-def run_with_retry(script, args, task_name):
+def run_with_retry(script, args):
     """失败重试：最多 MAX_RETRY_TIMES 次；超限记录后返回 False（调用侧停止任务）。"""
     retry_no = 0
     while True:
@@ -304,6 +309,7 @@ def fund_sync_day():
 
 
 def main():
+    global _heartbeat_thread
     # 先建日志目录再取锁：锁目录在 cron_logs 下，父目录不存在会让 mkdir 失败并被误判为“上一轮仍在运行”
     os.makedirs(LOG_DIR, exist_ok=True)
     if not acquire_run_lock():
@@ -317,10 +323,17 @@ def main():
         print(msg, flush=True)      # 同时写到 stdout，供「一键执行」日志与状态展示
         return 3                    # 3 = 跳过（区别于 0 成功 / 1 失败）
 
-    with open(RUN_PID_FILE, 'w', encoding='utf-8') as f:
-        f.write('%d\n%s\n' % (os.getpid(), RUN_ID))
+    try:
+        with open(RUN_PID_FILE, 'w', encoding='utf-8') as f:
+            f.write('%d\n%s\n' % (os.getpid(), RUN_ID))
+    except OSError as e:
+        # pid 文件写不了（目录只读等）：立刻释放刚拿到的锁，否则残留锁会挡住后续调度
+        log('❌ 写入运行状态文件失败（%s）：%s' % (RUN_PID_FILE, e))
+        cleanup_run_state()
+        return 1
     _touch(HEARTBEAT_FILE)
-    threading.Thread(target=_heartbeat_loop, daemon=True).start()
+    _heartbeat_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+    _heartbeat_thread.start()
     clean_old_logs()
 
     total = len(STEPS)
@@ -343,7 +356,7 @@ def main():
                     % (no, total, name, script))
                 continue
 
-            if not run_with_retry(script, args, name):
+            if not run_with_retry(script, args):
                 log('[步骤%d/%d] ❌ %s (%s) 执行失败，停止任务' % (no, total, name, script))
                 return 1
 

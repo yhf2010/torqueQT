@@ -403,7 +403,8 @@ CREATE TABLE IF NOT EXISTS `stock_daily_basic_info_t` (
   `total_mv` double DEFAULT NULL COMMENT '总市值(万元)',
   `circ_mv` double DEFAULT NULL COMMENT '流通市值(万元)',
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
-  PRIMARY KEY (`ts_code`,`trade_date`)
+  PRIMARY KEY (`ts_code`,`trade_date`),
+  KEY `idx_trade_date` (`trade_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='股票每日基本交易指标';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -986,7 +987,9 @@ CREATE TABLE IF NOT EXISTS `public_fund_stock_t` (
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
   PRIMARY KEY (`fund_code`,`end_date`,`symbol`),
   KEY `idx_end_date` (`end_date`),
-  KEY `idx_symbol_end` (`symbol`,`end_date`)
+  KEY `idx_symbol_end` (`symbol`,`end_date`),
+  KEY `idx_end_symbol` (`end_date`,`symbol`,`mkv`,`stk_float_ratio`),
+  KEY `idx_end_fund` (`end_date`,`fund_code`,`mkv`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='公募基金股票持仓明细';
 /*!40101 SET character_set_client = @saved_cs_client */;
 

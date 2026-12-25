@@ -597,52 +597,64 @@ def api_public_fund_data():
                 return jsonify({'period': None, 'total': 0, 'page': page,
                                 'page_size': page_size, 'funds': []})
 
+            # 只保留持仓汇总派生表（用于排序/展示持仓市值），份额改为取到本页 20 只后再查：
+            # 原来把 public_fund_share_t 全表 "按基金取最新一期" 的派生表也 JOIN 进来，
+            # 每次请求都要多扫 3 万行并自连接，而实际只用得到当页 20 条。
             from_sql = """
                 FROM public_fund_basic_t b
                 LEFT JOIN (
                     SELECT fund_code, COUNT(*) AS hold_cnt, SUM(mkv) AS hold_mkv
-                    FROM public_fund_stock_t
+                    FROM public_fund_stock_t FORCE INDEX (idx_end_fund)
                     WHERE end_date = %s
                     GROUP BY fund_code
                 ) h ON b.ts_code = h.fund_code
-                LEFT JOIN (
-                    SELECT s.ts_code, s.trade_date AS share_date, s.fd_share
-                    FROM public_fund_share_t s
-                    JOIN (SELECT ts_code, MAX(trade_date) AS md FROM public_fund_share_t
-                          GROUP BY ts_code) m
-                      ON m.ts_code = s.ts_code AND m.md = s.trade_date
-                ) sh ON sh.ts_code = b.ts_code
                 WHERE 1=1
             """
-            params = [period]
+            # 两个 LEFT JOIN 均为 1:1（fund_code 唯一、基金份额按 ts_code 唯一），
+            # 所以总数可以直接在主表上统计，不必跑带派生表的整段 JOIN
+            count_sql = "SELECT COUNT(*) AS n FROM public_fund_basic_t b WHERE 1=1"
+            count_params = []
+            where_sql = ''
             if status:
-                from_sql += " AND b.status = %s"
-                params.append(status)
+                where_sql += " AND b.status = %s"
+                count_params.append(status)
             if fund_type:
-                from_sql += " AND b.fund_type = %s"
-                params.append(fund_type)
+                where_sql += " AND b.fund_type = %s"
+                count_params.append(fund_type)
             if keyword:
-                from_sql += " AND (b.ts_code LIKE %s OR b.name LIKE %s)"
+                where_sql += " AND (b.ts_code LIKE %s OR b.name LIKE %s)"
                 kw = '%' + _like_escape(keyword) + '%'
-                params += [kw, kw]
+                count_params += [kw, kw]
             if manager:
-                from_sql += " AND b.management LIKE %s"
-                params.append('%' + _like_escape(manager) + '%')
+                where_sql += " AND b.management LIKE %s"
+                count_params.append('%' + _like_escape(manager) + '%')
 
-            cur.execute("SELECT COUNT(*) AS n " + from_sql, params)
+            cur.execute(count_sql + where_sql, count_params)
             total = int((cur.fetchone() or {}).get('n') or 0)
 
             sql = """
                 SELECT b.ts_code, b.name, b.management, b.custodian, b.fund_type,
                        b.invest_type, b.found_date, b.list_date, b.status,
                        b.issue_amount, b.m_fee, b.c_fee,
-                       h.hold_cnt, h.hold_mkv, sh.fd_share, sh.share_date
-            """ + from_sql + """
+                       h.hold_cnt, h.hold_mkv
+            """ + from_sql + where_sql + """
                 ORDER BY (h.hold_mkv IS NULL) ASC, h.hold_mkv DESC, b.ts_code ASC
                 LIMIT %s OFFSET %s
             """
-            cur.execute(sql, params + [page_size, (page - 1) * page_size])
+            cur.execute(sql, [period] + count_params + [page_size, (page - 1) * page_size])
             rows = cur.fetchall() or []
+
+            # 本页基金的份额：按主键前缀 (ts_code, trade_date) 倒序取每个代码第一条即最新一期
+            share_map = {}
+            codes = [r['ts_code'] for r in rows if r.get('ts_code')]
+            if codes:
+                cur.execute(
+                    "SELECT ts_code, trade_date, fd_share FROM public_fund_share_t "
+                    "WHERE ts_code IN (%s) ORDER BY ts_code, trade_date DESC"
+                    % ','.join(['%s'] * len(codes)), codes)
+                for sr in cur.fetchall() or []:
+                    share_map.setdefault(sr['ts_code'], sr)
+
             for r in rows:
                 for k in ('issue_amount', 'm_fee', 'c_fee'):
                     if r.get(k) is not None:
@@ -651,10 +663,12 @@ def api_public_fund_data():
                 r['hold_mkv_yi'] = (round(float(r['hold_mkv']) / 1e8, 2)
                                     if r.get('hold_mkv') is not None else None)
                 r.pop('hold_mkv', None)
+                sr = share_map.get(r['ts_code']) or {}
+                r['share_date'] = sr.get('trade_date')
+                fd_share = sr.get('fd_share')
                 # fd_share 单位万份 → 亿份
-                r['share_yi'] = (round(float(r['fd_share']) / 1e4, 4)
-                                 if r.get('fd_share') is not None else None)
-                r.pop('fd_share', None)
+                r['share_yi'] = (round(float(fd_share) / 1e4, 4)
+                                 if fd_share is not None else None)
             return jsonify({'period': period, 'total': total, 'page': page,
                             'page_size': page_size, 'funds': rows})
     except Exception as e:
@@ -787,14 +801,21 @@ def api_public_fund_stock_data():
                     'stocks': rows[start:start + page_size]})
 
 
-# 机构持仓聚合结果缓存：单报告期约 3500 只股票，聚合查询约 3 秒，
+# 机构持仓聚合结果缓存：单报告期约 3100 只股票，聚合查询约 0.3 秒，
 # 排序/分页改在内存完成，避免每次点击排序都重新聚合（TTL 10 分钟）
 _HOLDING_CACHE = {}
 _HOLDING_CACHE_TTL = 600
 
 
 def _load_holding_rows(period):
-    """按股票维度聚合某报告期的公募基金持仓（带内存缓存），返回股票列表。"""
+    """按股票维度聚合某报告期的公募基金持仓（带内存缓存），返回股票列表。
+
+    性能：持仓明细约 20 万行，先只在该表上按 symbol 聚合（走覆盖索引 idx_end_symbol），
+    再用两条小查询把股票名称/行业/流通市值取到内存里合并。
+    不能写成 JOIN 后再 GROUP BY：stock_daily_basic_info_t 是 utf8mb4_0900_ai_ci、
+    public_fund_stock_t 是 utf8mb4_unicode_ci，比较时必须 COLLATE 改写列，
+    索引失效后退化成逐行扫描，实测会从 0.3 秒劣化到 4.6 秒。
+    """
     now = time.time()
     hit = _HOLDING_CACHE.get(period)
     if hit and now - hit[0] < _HOLDING_CACHE_TTL:
@@ -805,37 +826,46 @@ def _load_holding_rows(period):
     mv_date = ((mv_row[0]['d'] if mv_row else None) or period)
     # 剔除港股（symbol 以 .HK 结尾）：港股没有 A 股行业映射，会整块落进饼图「未分类」，
     # 这部分持仓也不属于 A 股个股统计口径
-    rows = query_db("""
-        SELECT s.symbol, i.stock_name, i.industry,
+    agg_rows = query_db("""
+        SELECT symbol,
                COUNT(*) AS fund_cnt,
-               SUM(s.mkv) AS total_mkv,
-               MAX(mv.circ_mv) AS circ_mv_val,
-               SUM(s.stk_float_ratio) AS float_ratio_sum
-        FROM public_fund_stock_t s
-        LEFT JOIN stock_info_t i
-               ON i.ts_code = s.symbol COLLATE utf8mb4_unicode_ci
-        LEFT JOIN stock_daily_basic_info_t mv
-               ON mv.ts_code = s.symbol COLLATE utf8mb4_unicode_ci
-              AND mv.trade_date = %s
-        WHERE s.end_date = %s
-          AND RIGHT(s.symbol, 2) <> 'HK'
-        GROUP BY s.symbol, i.stock_name, i.industry
-    """, (mv_date, period))
+               SUM(mkv) AS total_mkv,
+               SUM(stk_float_ratio) AS float_ratio_sum
+        FROM public_fund_stock_t FORCE INDEX (idx_end_symbol)
+        WHERE end_date = %s
+          AND RIGHT(symbol, 2) <> 'HK'
+        GROUP BY symbol
+    """, (period,))
     # query_db 在连接失败时返回 None：不能当成“无持仓”返回并缓存，否则故障期间页面显示 0 条
-    if rows is None:
+    if agg_rows is None:
         raise RuntimeError('查询公募基金持仓聚合失败（数据库连接异常）')
 
-    for r in rows:
-        r['fund_cnt'] = int(r['fund_cnt'])
-        r['total_mkv_yi'] = (round(float(r['total_mkv']) / 1e8, 2)
-                             if r.get('total_mkv') is not None else None)
-        # 流通市值 stock_daily_basic_info_t.circ_mv 单位万元 → 亿元
-        r['circ_mv_yi'] = (round(float(r['circ_mv_val']) / 1e4, 2)
-                           if r.get('circ_mv_val') is not None else None)
-        r['float_ratio_sum'] = (round(float(r['float_ratio_sum']), 2)
-                                if r.get('float_ratio_sum') is not None else None)
-        r.pop('total_mkv', None)
-        r.pop('circ_mv_val', None)
+    info_rows = query_db("SELECT ts_code, stock_name, industry FROM stock_info_t") or []
+    info_map = {r['ts_code']: r for r in info_rows}
+    mv_rows = query_db("SELECT ts_code, circ_mv FROM stock_daily_basic_info_t "
+                       "WHERE trade_date = %s", (mv_date,)) or []
+    mv_map = {r['ts_code']: r['circ_mv'] for r in mv_rows}
+
+    rows = []
+    for r in agg_rows:
+        symbol = r['symbol']
+        info = info_map.get(symbol) or {}
+        circ_mv_val = mv_map.get(symbol)
+        total_mkv = r.get('total_mkv')
+        float_ratio_sum = r.get('float_ratio_sum')
+        rows.append({
+            'symbol': symbol,
+            'stock_name': info.get('stock_name'),
+            'industry': info.get('industry'),
+            'fund_cnt': int(r.get('fund_cnt') or 0),
+            'total_mkv_yi': (round(float(total_mkv) / 1e8, 2)
+                             if total_mkv is not None else None),
+            # 流通市值 stock_daily_basic_info_t.circ_mv 单位万元 → 亿元
+            'circ_mv_yi': (round(float(circ_mv_val) / 1e4, 2)
+                           if circ_mv_val is not None else None),
+            'float_ratio_sum': (round(float(float_ratio_sum), 2)
+                                if float_ratio_sum is not None else None),
+        })
     _HOLDING_CACHE[period] = (now, rows)
     return rows
 
@@ -861,7 +891,8 @@ def _fund_heavy_codes():
         period = (r[0]['d'] if r else None)
         if period:
             rows = query_db(
-                "SELECT symbol FROM public_fund_stock_t WHERE end_date = %s "
+                "SELECT symbol FROM public_fund_stock_t FORCE INDEX (idx_end_symbol) "
+                "WHERE end_date = %s "
                 "GROUP BY symbol HAVING SUM(stk_float_ratio) > %s",
                 (period, FUND_HEAVY_RATIO)) or []
             codes = {row['symbol'] for row in rows if row.get('symbol')}
@@ -1473,6 +1504,31 @@ def api_stock_analyzer_image_ocr():
     return jsonify({'ok': True, 'stocks': stocks, 'codes': codes})
 
 
+# 社保持股代码集合缓存：十大股东表约 12 万行，按股票取最新报告期再 LIKE 扫描约 0.3 秒，
+# 而该数据只在季度披露后变化，缓存 10 分钟（个股详情页的 /api/stock_list 每次都用到）
+_SS_HOLD_CACHE = {'ts': 0.0, 'codes': frozenset()}
+_SS_HOLD_CACHE_TTL = 600
+
+
+def _social_security_codes():
+    """返回最新报告期十大股东/十大流通股东中含社保基金的股票代码集合（带 10 分钟缓存）。"""
+    now = time.time()
+    if now - _SS_HOLD_CACHE['ts'] < _SS_HOLD_CACHE_TTL:
+        return _SS_HOLD_CACHE['codes']
+    try:
+        rows = query_db("""
+            SELECT DISTINCT h.ts_code FROM stock_top10_sharehold_t h
+            JOIN (SELECT ts_code, MAX(end_date) AS md FROM stock_top10_sharehold_t GROUP BY ts_code) m
+              ON m.ts_code = h.ts_code AND m.md = h.end_date
+            WHERE h.holder_type LIKE '%%社保%%' OR h.holder_name LIKE '%%社保%%'
+        """) or []
+        codes = frozenset(r['ts_code'] for r in rows if r.get('ts_code'))
+    except Exception:
+        return _SS_HOLD_CACHE['codes']      # 查询失败沿用旧缓存（首次为空集）
+    _SS_HOLD_CACHE.update({'ts': now, 'codes': codes})
+    return codes
+
+
 @app.route('/api/stock_list')
 def api_stock_list():
     """功能：返回某交易日全市场股票列表 JSON（成交额/总市值/流通市值已换算为亿元，保留1位小数）。 前端按总市值/股息率/换手率/成交额区间过滤、按字段排序、分页展示（每页30条）。
@@ -1493,17 +1549,8 @@ def api_stock_list():
         return jsonify({'error': '数据库连接失败'}), 500
     def _yi(v, divisor):  # 千元/万元 → 亿元（保留1位）
         return round(v / divisor, 1) if v is not None else None
-    # 最新报告期十大股东/十大流通股东中是否有社保基金持股（供前端筛选）
-    try:
-        ss_rows = query_db("""
-            SELECT DISTINCT h.ts_code FROM stock_top10_sharehold_t h
-            JOIN (SELECT ts_code, MAX(end_date) AS md FROM stock_top10_sharehold_t GROUP BY ts_code) m
-              ON m.ts_code = h.ts_code AND m.md = h.end_date
-            WHERE h.holder_type LIKE '%%社保%%' OR h.holder_name LIKE '%%社保%%'
-        """) or []
-        ss_set = {r['ts_code'] for r in ss_rows}
-    except Exception:
-        ss_set = set()
+    # 最新报告期十大股东/十大流通股东中是否有社保基金持股（供前端筛选，结果缓存 10 分钟）
+    ss_set = _social_security_codes()
     items = [{
         'ts_code':              r['ts_code'],
         'stock_name':           r['stock_name'],
@@ -4917,121 +4964,129 @@ def api_kline():
     if not code:
         return jsonify({'error': '缺少 code 参数'}), 400
 
-    # 最近 200 个交易日（子查询取日期后正序返回）；关联每日流通市值用于悬浮卡片的换手率
-    rows = query_db("""
-        SELECT t.trade_date, t.open, t.high, t.low, t.close, t.pre_close,
-               t.pct_chg, t.vol, t.amount, b.circ_mv
-        FROM (
-            SELECT trade_date, open, high, low, close, pre_close, pct_chg, vol, amount
-            FROM stock_daily_t
-            WHERE ts_code = %s
-            ORDER BY trade_date DESC
-            LIMIT %s
-        ) t
-        LEFT JOIN stock_daily_basic_info_t b
-               ON b.ts_code = %s AND b.trade_date = t.trade_date
-        ORDER BY t.trade_date
-    """, (code, KLINE_DAYS, code))
-    if rows is None:
+    # 本接口要连查 7 次数据库，每次 query_db 都新建/关闭连接（单次约 16ms），
+    # 这里统一复用同一个连接，省掉约 0.1 秒的建连开销
+    conn = get_mysql_connection()
+    if not conn:
         return jsonify({'error': '数据库连接失败'}), 500
-    if not rows:
-        return jsonify({'error': f'未找到 {code} 的行情数据'}), 404
 
-    earliest = rows[0]['trade_date']
+    def q(sql, params=()):
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
 
-    # 该区间内的策略选中记录（含股票名称）
-    marks = query_db("""
-        SELECT selected_date, strategy, stock_name
-        FROM strategy_selected_stock_daily_t
-        WHERE ts_code = %s AND selected_date >= %s
-        ORDER BY selected_date
-    """, (code, earliest))
-    if marks is None:
-        marks = []
-
-    stock_name = next((m['stock_name'] for m in marks if m.get('stock_name')), None)
-    if not stock_name:
-        name_rows = query_db("SELECT stock_name FROM stock_info_t WHERE ts_code = %s", (code,))
-        stock_name = name_rows[0]['stock_name'] if name_rows else None
-    # 最新总市值/TTM PE（stock_daily_basic_info_t，总市值单位为万元）
-    basic_rows = query_db("""
-        SELECT trade_date, total_mv, circ_mv, pe_ttm
-        FROM stock_daily_basic_info_t
-        WHERE ts_code = %s AND trade_date <= %s
-        ORDER BY trade_date DESC
-        LIMIT 1
-    """, (code, rows[-1]['trade_date']))
-    basic = None
-    if basic_rows:
-        b = basic_rows[0]
-        basic = {
-            'trade_date': _fmt_date(b['trade_date']),
-            'total_mv_yi': round(b['total_mv'] / 10000, 2) if b['total_mv'] is not None else None,
-            'circ_mv_yi': round(b['circ_mv'] / 10000, 2) if b['circ_mv'] is not None else None,
-            'pe_ttm': b['pe_ttm'],
-        }
-    # 最新股东人数（K线左上角指标行，紧跟总市值展示）
-    hn_rows = query_db(
-        "SELECT holder_num FROM stock_sharehold_num_t "
-        "WHERE ts_code = %s AND holder_num IS NOT NULL "
-        "ORDER BY end_date DESC LIMIT 1", (code,))
-    holder_num = int(hn_rows[0]['holder_num']) if hn_rows else None
-    if basic is None and holder_num is not None:
-        basic = {}
-    if basic is not None:
-        basic['holder_num'] = holder_num
-    # 近一年涨跌幅（K线指标栏）：最近收盘价 相对 220 个交易日前的收盘价
-    # 按交易日口径取第 221 条记录（不足 221 条时取最早一条），不按自然日推算
-    LAST_TRADING_DAYS = 220
-    year_pct = None
-    last_date = rows[-1]['trade_date']
-    hist_rows = query_db(
-        "SELECT trade_date, close FROM stock_daily_t "
-        "WHERE ts_code = %s AND close IS NOT NULL AND trade_date <= %s "
-        "ORDER BY trade_date DESC LIMIT %s", (code, last_date, LAST_TRADING_DAYS + 1))
-    last_close = rows[-1]['close']
-    if len(hist_rows) > 1 and hist_rows[-1]['close'] and last_close:
-        base_close = float(hist_rows[-1]['close'])
-        if base_close > 0:
-            year_pct = round((float(last_close) - base_close) / base_close * 100, 2)
-    if basic is None and year_pct is not None:
-        basic = {}
-    if basic is not None:
-        basic['year_pct'] = year_pct
-    # 所属行业/板块（东方财富行业板块，供K线标题悬浮卡片展示）
-    # 一只股票通常归属多个板块，取前 10 个（至少 5 个，数据不足时返回实际数量）
-    ind_rows = query_db(
-        "SELECT board_name FROM stock_dfcf_industry_t WHERE ts_code = %s "
-        "ORDER BY id LIMIT 20", (code,))
-    # 展示层去掉申万层级后缀（Ⅱ/Ⅲ），同前缀只保留一次（不区分二级/三级）
-    industries = []
-    for r in ind_rows or []:
-        nm = re.sub(r'[ⅡⅢ]$', '', (r.get('board_name') or '').strip())
-        if nm and nm not in industries:
-            industries.append(nm)
-        if len(industries) >= 10:
-            break
-    industry = industries[0] if industries else None
-    # 公募基金持仓占流通股本合计超过 25% 视为基金重仓：补一个【基金重仓】标签（红色由前端统一样式标注）
-    # 行业板块列表里若已有“基金重仓”则不重复追加
-    if '基金重仓' not in industries and code in _fund_heavy_codes():
-        if len(industries) >= 10:
-            industries.pop()   # 前端只展示前 10 个，避免新增标签挤掉真实行业
-        industries.insert(0, '基金重仓')
-    # 十大股东/十大流通股东中是否有社保基金持股（用于 K 线行业标签栏）
-    holder_tags = []
     try:
-        holder_rows = query_db("""
-            SELECT 1 AS n FROM stock_top10_sharehold_t
-            WHERE ts_code = %s
-              AND end_date = (SELECT MAX(end_date) FROM stock_top10_sharehold_t WHERE ts_code = %s)
-              AND (holder_type LIKE '%%社保%%' OR holder_name LIKE '%%社保%%')
+        # 最近 200 个交易日（子查询取日期后正序返回）；关联每日流通市值用于悬浮卡片的换手率
+        rows = q("""
+            SELECT t.trade_date, t.open, t.high, t.low, t.close, t.pre_close,
+                   t.pct_chg, t.vol, t.amount, b.circ_mv
+            FROM (
+                SELECT trade_date, open, high, low, close, pre_close, pct_chg, vol, amount
+                FROM stock_daily_t
+                WHERE ts_code = %s
+                ORDER BY trade_date DESC
+                LIMIT %s
+            ) t
+            LEFT JOIN stock_daily_basic_info_t b
+                   ON b.ts_code = %s AND b.trade_date = t.trade_date
+            ORDER BY t.trade_date
+        """, (code, KLINE_DAYS, code))
+        if not rows:
+            return jsonify({'error': f'未找到 {code} 的行情数据'}), 404
+
+        earliest = rows[0]['trade_date']
+
+        # 该区间内的策略选中记录（含股票名称）
+        marks = q("""
+            SELECT selected_date, strategy, stock_name
+            FROM strategy_selected_stock_daily_t
+            WHERE ts_code = %s AND selected_date >= %s
+            ORDER BY selected_date
+        """, (code, earliest)) or []
+
+        stock_name = next((m['stock_name'] for m in marks if m.get('stock_name')), None)
+        if not stock_name:
+            name_rows = q("SELECT stock_name FROM stock_info_t WHERE ts_code = %s", (code,))
+            stock_name = name_rows[0]['stock_name'] if name_rows else None
+        # 最新总市值/TTM PE（stock_daily_basic_info_t，总市值单位为万元）
+        basic_rows = q("""
+            SELECT trade_date, total_mv, circ_mv, pe_ttm
+            FROM stock_daily_basic_info_t
+            WHERE ts_code = %s AND trade_date <= %s
+            ORDER BY trade_date DESC
             LIMIT 1
-        """, (code, code))
-        if holder_rows:
-            holder_tags.append('社保持股')
-    except Exception:
+        """, (code, rows[-1]['trade_date']))
+        basic = None
+        if basic_rows:
+            b = basic_rows[0]
+            basic = {
+                'trade_date': _fmt_date(b['trade_date']),
+                'total_mv_yi': round(b['total_mv'] / 10000, 2) if b['total_mv'] is not None else None,
+                'circ_mv_yi': round(b['circ_mv'] / 10000, 2) if b['circ_mv'] is not None else None,
+                'pe_ttm': b['pe_ttm'],
+            }
+        # 最新股东人数（K线左上角指标行，紧跟总市值展示）
+        hn_rows = q("SELECT holder_num FROM stock_sharehold_num_t "
+                    "WHERE ts_code = %s AND holder_num IS NOT NULL "
+                    "ORDER BY end_date DESC LIMIT 1", (code,))
+        holder_num = int(hn_rows[0]['holder_num']) if hn_rows else None
+        if basic is None and holder_num is not None:
+            basic = {}
+        if basic is not None:
+            basic['holder_num'] = holder_num
+        # 近一年涨跌幅（K线指标栏）：最近收盘价 相对 220 个交易日前的收盘价
+        # 按交易日口径取第 221 条记录（不足 221 条时取最早一条），不按自然日推算
+        LAST_TRADING_DAYS = 220
+        year_pct = None
+        last_date = rows[-1]['trade_date']
+        hist_rows = q("SELECT trade_date, close FROM stock_daily_t "
+                      "WHERE ts_code = %s AND close IS NOT NULL AND trade_date <= %s "
+                      "ORDER BY trade_date DESC LIMIT %s",
+                      (code, last_date, LAST_TRADING_DAYS + 1)) or []
+        last_close = rows[-1]['close']
+        if len(hist_rows) > 1 and hist_rows[-1]['close'] and last_close:
+            base_close = float(hist_rows[-1]['close'])
+            if base_close > 0:
+                year_pct = round((float(last_close) - base_close) / base_close * 100, 2)
+        if basic is None and year_pct is not None:
+            basic = {}
+        if basic is not None:
+            basic['year_pct'] = year_pct
+        # 所属行业/板块（东方财富行业板块，供K线标题悬浮卡片展示）
+        # 一只股票通常归属多个板块，取前 10 个（至少 5 个，数据不足时返回实际数量）
+        ind_rows = q("SELECT board_name FROM stock_dfcf_industry_t WHERE ts_code = %s "
+                     "ORDER BY id LIMIT 20", (code,))
+        # 展示层去掉申万层级后缀（Ⅱ/Ⅲ），同前缀只保留一次（不区分二级/三级）
+        industries = []
+        for r in ind_rows or []:
+            nm = re.sub(r'[ⅡⅢ]$', '', (r.get('board_name') or '').strip())
+            if nm and nm not in industries:
+                industries.append(nm)
+            if len(industries) >= 10:
+                break
+        industry = industries[0] if industries else None
+        # 公募基金持仓占流通股本合计超过 25% 视为基金重仓：补一个【基金重仓】标签（红色由前端统一样式标注）
+        # 行业板块列表里若已有“基金重仓”则不重复追加
+        if '基金重仓' not in industries and code in _fund_heavy_codes():
+            if len(industries) >= 10:
+                industries.pop()   # 前端只展示前 10 个，避免新增标签挤掉真实行业
+            industries.insert(0, '基金重仓')
+        # 十大股东/十大流通股东中是否有社保基金持股（用于 K 线行业标签栏）
         holder_tags = []
+        try:
+            holder_rows = q("""
+                SELECT 1 AS n FROM stock_top10_sharehold_t
+                WHERE ts_code = %s
+                  AND end_date = (SELECT MAX(end_date) FROM stock_top10_sharehold_t WHERE ts_code = %s)
+                  AND (holder_type LIKE '%%社保%%' OR holder_name LIKE '%%社保%%')
+                LIMIT 1
+            """, (code, code))
+            if holder_rows:
+                holder_tags.append('社保持股')
+        except Exception:
+            holder_tags = []
+    finally:
+        close_connection(conn)
     klines, vols, amounts = [], [], []
     for r in rows:
         klines.append({

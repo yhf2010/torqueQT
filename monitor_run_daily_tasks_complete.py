@@ -277,10 +277,52 @@ def _run_marked_finished(run_id):
         return False
 
 
-def _pid_alive(pid):
-    """pid 对应进程是否仍存活（0 号信号探测；无权限说明进程存在）。"""
+def _pid_alive_win(pid):
+    """Windows 进程存活探测：OpenProcess + GetExitCodeProcess。
+
+    不能用 os.kill(pid, 0)：Windows 上除 CTRL_C_EVENT / CTRL_BREAK_EVENT 外，
+    os.kill 一律走 TerminateProcess，0 号"信号"会把目标进程直接杀掉
+    （每日任务跑到第 34 步自检时就会把自己杀掉）。
+    打不开句柄时用错误码区分：拒绝访问说明进程存在（如 SYSTEM 进程），
+    ERROR_INVALID_PARAMETER 说明 pid 不存在。
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    STILL_ACTIVE = 259
+    ERROR_ACCESS_DENIED = 5
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED
     try:
-        os.kill(int(pid), 0)
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _pid_alive(pid):
+    """pid 对应进程是否仍存活（Unix 用 0 号信号探测，Windows 用 OpenProcess 查询）。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == 'nt':
+        return _pid_alive_win(pid)
+    try:
+        os.kill(pid, 0)
         return True
     except PermissionError:
         return True
