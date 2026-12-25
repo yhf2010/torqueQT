@@ -108,16 +108,16 @@ Windows 支持 Git Bash 一键部署，也可按下文手动部署。
 
 ```bash
 # 以管理员身份打开 Git Bash，进入项目目录后执行
-bash deploy_window.sh
+bash deploy_windows.sh
 
 # 可选：指定 PyPI 镜像
-PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash deploy_window.sh
+PIP_MIRROR=https://pypi.tuna.tsinghua.edu.cn/simple bash deploy_windows.sh
 
 # 可选：跳过部署时的历史数据回补（默认回补 200 天）
-BACKFILL_DAYS=0 bash deploy_window.sh
+BACKFILL_DAYS=0 bash deploy_windows.sh
 ```
 
-脚本可重复执行。配置区在 [deploy_window.sh](deploy_window.sh) 顶部，可改：`INSTALL_DIR`（默认 `C:\myFirstQT`）、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
+脚本可重复执行。配置区在 [deploy_windows.sh](deploy_windows.sh) 顶部，可改：`INSTALL_DIR`（默认 `C:\myFirstQT`）、`APP_PORT=5000`、`MYSQL_ROOT_PASSWORD`、`DAILY_TIME=18:00`、`BACKFILL_DAYS=200`。
 
 执行内容：检查 Python/MySQL → 建 `.venv` 并安装依赖 → 用 `init_stock_daily_db/stock_daily_db_ddl.sql` 建库建表并初始化默认账号 `luckboy/luckboy123` → 回补历史数据 → 通过 `schtasks` 注册两个计划任务（`myFirstQT-app` 开机启动应用，`myFirstQT-daily` 工作日 18:00 执行每日任务）→ 启动应用并做健康检查。
 
