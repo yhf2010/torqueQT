@@ -276,6 +276,7 @@ let _sort = 'heat_score', _order = 'desc';
 let _allRows = [];       // 当前条件下后端返回的全量数据
 let _allBoards = [];      // 当日全部板块名（联想数据源，仅无筛选时刷新）
 let _curDate = '';
+let _heatReqSeq = 0;   // 交易日切换的请求序号
 let currentPage = 1;
 
 function esc(s){return (s==null?'':String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;');}
@@ -383,7 +384,9 @@ function loadData(){
   const td = document.getElementById('tradeDate').value;
   const bn = document.getElementById('boardName').value.trim();
   const url = `/api/industry_heat?trade_date=${encodeURIComponent(td)}&board_name=${encodeURIComponent(bn)}&sort=${_sort}&order=${_order}`;
+  const seq = ++_heatReqSeq;   // 连续切换交易日时丢弃过期响应，避免表格与 _curDate 回退到旧日期
   fetch(url).then(r=>r.json()).then(d=>{
+    if (seq !== _heatReqSeq) return;
     const dates = d.dates||[];
     const dateSel = document.getElementById('tradeDate');
     const cur = d.trade_date||'';
@@ -533,7 +536,7 @@ function renderMainStocks(subEl, d, td){
 }
 
 // ---- 3日收盘价站稳MA5行业Top5（独立于上方交易日选择，跟随数据库最新3天）----
-function fmtDate(d){return d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8);}
+function fmtDate(d){ if(!d) return '--'; d=String(d); return d.length===8 ? d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8) : d; }
 
 function loadStrong3d(){
   const sub  = document.getElementById('strongSub');

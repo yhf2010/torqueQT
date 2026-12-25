@@ -72,11 +72,20 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
 from datetime import datetime
+
+# 与 sh 版 export PYTHONIOENCODING=utf-8 对齐：Windows 控制台默认 GBK，
+# 日志里的 ✅/❌/🎉 会触发 UnicodeEncodeError 直接中断整轮任务
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except (AttributeError, ValueError):
+        pass
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(BASE_DIR, 'cron_logs')
@@ -125,7 +134,8 @@ STEPS = [
     (17, '十大股东/十大流通股东数据', 'update_stock_sharehold_top10.py', [], 1, False),
     (18, '指数成分股涨跌统计', 'update_index_breadth.py', [], 1, False),
     (19, '股东人数', 'update_stock_sharehold_num.py', [], 1, False),
-    (20, '公募基金持仓数据', 'update_public_fund_stock.py', [], 1, True),
+    # --periods 2 同时回补上一季度：4/30 那次会补上年报（1231），否则年报持仓永远不会被自动同步
+    (20, '公募基金持仓数据', 'update_public_fund_stock.py', ['--periods', '2'], 1, True),
     (21, '公募基金份额数据', 'update_public_fund_share.py', [], 1, True),
     (22, '近120日区间突破策略', 'select_newhigh_in_120d.py', [], 2, False),
     (23, '当日涨停股票策略', 'select_limitup_1d.py', [], 2, False),
@@ -294,6 +304,8 @@ def fund_sync_day():
 
 
 def main():
+    # 先建日志目录再取锁：锁目录在 cron_logs 下，父目录不存在会让 mkdir 失败并被误判为“上一轮仍在运行”
+    os.makedirs(LOG_DIR, exist_ok=True)
     if not acquire_run_lock():
         msg = '[%s] 上一轮任务仍在运行（心跳未过期），本次跳过执行' % \
               datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -305,7 +317,6 @@ def main():
         print(msg, flush=True)      # 同时写到 stdout，供「一键执行」日志与状态展示
         return 3                    # 3 = 跳过（区别于 0 成功 / 1 失败）
 
-    os.makedirs(LOG_DIR, exist_ok=True)
     with open(RUN_PID_FILE, 'w', encoding='utf-8') as f:
         f.write('%d\n%s\n' % (os.getpid(), RUN_ID))
     _touch(HEARTBEAT_FILE)
@@ -347,6 +358,11 @@ def main():
 
 
 if __name__ == '__main__':
+    def _on_term(signum, frame):
+        # 与 sh 版 trap 'exit 143' TERM 对齐：被 kill / launchctl 卸载时也要清理锁与 pid，避免残留锁挡住下一轮
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, _on_term)
     try:
         sys.exit(main())
     except KeyboardInterrupt:

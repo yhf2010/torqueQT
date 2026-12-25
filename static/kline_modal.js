@@ -246,7 +246,12 @@
       var d = await fetch(url).then(function (r) { return r.json(); });
       if (state.code !== code) return;
       if (d.error) {
-        body.innerHTML = '<div class="kline-loading">' + d.error + '</div>';
+        // 用 textContent 写入后端错误信息，避免拼接进 innerHTML（code 回显可能含特殊字符）
+        var tip = document.createElement('div');
+        tip.className = 'kline-loading';
+        tip.textContent = d.error;
+        body.innerHTML = '';
+        body.appendChild(tip);
         return;
       }
       var klines = (d.klines || []).slice(-400);

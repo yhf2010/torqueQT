@@ -190,6 +190,12 @@ function fmtDate(d) {
   const s = String(d);
   return s.length === 8 ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s;
 }
+// 纯文本版：供 textContent / <option> 使用（fmtDate 返回 HTML，写进 textContent 会显示成字面标签）
+function fmtDateText(d) {
+  if (!d) return '--';
+  const s = String(d);
+  return s.length === 8 ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s;
+}
 function esc(s) {
   return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -244,7 +250,7 @@ function loadData(page) {
   fetch('/api/public_fund_stock_data?' + params.toString()).then(r => r.json()).then(d => {
     if (seq !== _reqSeq) return;   // 已有更新的请求，丢弃本次响应
     if (d.error) { alert(d.error); return; }
-    document.getElementById('period').textContent = fmtDate(d.period);
+    document.getElementById('period').textContent = fmtDateText(d.period);
     document.getElementById('stockCount').textContent = d.total || 0;
     _total = d.total || 0;
     _rows = d.stocks || [];
@@ -252,7 +258,7 @@ function loadData(page) {
     renderSortArrows();
     renderPager();
     document.getElementById('footnote').textContent =
-      `共 ${_total} 只股票 · 数据来自 public_fund_stock_t（报告期 ${fmtDate(d.period)}）`;
+      `共 ${_total} 只股票（不含港股） · 数据来自 public_fund_stock_t（报告期 ${fmtDateText(d.period)}）`;
   }).catch(err => alert('加载失败: ' + err));
 }
 
@@ -288,7 +294,7 @@ function renderPager() {
   const pager = document.getElementById('pager');
   const pagerInfo = document.getElementById('pagerInfo');
   const totalPages = Math.max(1, Math.ceil(_total / PAGE_SIZE));
-  if (_curPage > totalPages) _curPage = totalPages;
+  if (_curPage > totalPages) { loadData(totalPages); return; }   // 总量变小后回到有效页并重新取数
 
   if (totalPages <= 1) {
     pager.innerHTML = '';
@@ -356,6 +362,7 @@ function klineNavState(code) {
 function stepKline(dir) {
   const cur = window.KlineModal ? KlineModal.currentCode() : '';
   const idx = _rows.findIndex(r => r.symbol === cur);
+  if (idx < 0) return;   // 当前代码不在本页数据里，不做翻页
   const target = _rows[idx + dir];
   if (!target) return;
   openKlineByCode(target.symbol, target.stock_name || '');
@@ -378,12 +385,17 @@ function loadPie() {
   const period = document.getElementById('periodSel').value;
   const url = '/api/public_fund_industry_share?top=12' + (period ? '&period=' + period : '');
   fetch(url).then(r => r.json()).then(d => {
-    if (d.error) return;
+    // 已切换到别的报告期则丢弃本次响应，避免饼图与表格报告期不一致
+    if (document.getElementById('periodSel').value !== period) return;
+    if (d.error) {
+      document.getElementById('pieSub').textContent = '饼图加载失败：' + d.error;
+      return;
+    }
     const box = document.getElementById('industryPie');
     if (!_pieChart) _pieChart = echarts.init(box);
     const items = d.items || [];
     document.getElementById('pieSub').textContent =
-      `报告期 ${fmtDate(d.period).replace(/<[^>]+>/g, '')} · 持仓市值合计 ` +
+      `报告期 ${fmtDateText(d.period)} · A股持仓市值合计 ` +
       `${Number(d.total_mkv_yi || 0).toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 亿元`;
     _pieChart.setOption({
       color: ['#e11d48', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#06b6d4',
@@ -416,7 +428,7 @@ window.addEventListener('resize', () => { if (_pieChart) _pieChart.resize(); });
 fetch('/api/public_fund_filters').then(r => r.json()).then(d => {
   if (d.error) return;
   document.getElementById('periodSel').innerHTML = '<option value="">最新</option>' +
-    (d.periods || []).map(p => `<option value="${p}">${fmtDate(p)}</option>`).join('');
+    (d.periods || []).map(p => `<option value="${p}">${fmtDateText(p)}</option>`).join('');
 }).catch(() => {});
 
 document.getElementById('kwInput').addEventListener('keydown', e => {

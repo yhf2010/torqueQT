@@ -50,7 +50,6 @@ import queue
 import random
 import tempfile
 import time
-import time
 from datetime import datetime, timedelta
 
 # 跨平台：强制本进程及所有子进程（手动任务/选股/智能分析/OCR）的 stdout/stderr
@@ -114,6 +113,7 @@ except ModuleNotFoundError:
     raise
 
 from module_mysql_connection import get_mysql_connection, close_connection
+from module_industry_tag_merge import merge_tag
 from monitor_run_daily_tasks_complete import (
     parse_cron_run,
     write_run_log,
@@ -541,6 +541,11 @@ def public_fund_page():
     return send_from_directory(PAGE_DIR, '公募基金.html')
 
 
+def _like_escape(text):
+    """转义 LIKE 通配符，避免用户输入的 % / _ 被当成通配符（ESCAPE 用默认反斜杠）。"""
+    return (text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_'))
+
+
 @app.route('/api/public_fund_data')
 def api_public_fund_data():
     """功能：返回公募基金基础信息 + 最新报告期持仓汇总，支持按类型/管理人/状态/关键字筛选。
@@ -618,11 +623,11 @@ def api_public_fund_data():
                 params.append(fund_type)
             if keyword:
                 from_sql += " AND (b.ts_code LIKE %s OR b.name LIKE %s)"
-                kw = f'%{keyword}%'
+                kw = '%' + _like_escape(keyword) + '%'
                 params += [kw, kw]
             if manager:
                 from_sql += " AND b.management LIKE %s"
-                params.append(f'%{manager}%')
+                params.append('%' + _like_escape(manager) + '%')
 
             cur.execute("SELECT COUNT(*) AS n " + from_sql, params)
             total = int((cur.fetchone() or {}).get('n') or 0)
@@ -798,6 +803,8 @@ def _load_holding_rows(period):
     mv_row = query_db("SELECT MAX(trade_date) AS d FROM stock_daily_basic_info_t "
                       "WHERE trade_date <= %s", (period,))
     mv_date = ((mv_row[0]['d'] if mv_row else None) or period)
+    # 剔除港股（symbol 以 .HK 结尾）：港股没有 A 股行业映射，会整块落进饼图「未分类」，
+    # 这部分持仓也不属于 A 股个股统计口径
     rows = query_db("""
         SELECT s.symbol, i.stock_name, i.industry,
                COUNT(*) AS fund_cnt,
@@ -811,8 +818,12 @@ def _load_holding_rows(period):
                ON mv.ts_code = s.symbol COLLATE utf8mb4_unicode_ci
               AND mv.trade_date = %s
         WHERE s.end_date = %s
+          AND RIGHT(s.symbol, 2) <> 'HK'
         GROUP BY s.symbol, i.stock_name, i.industry
-    """, (mv_date, period)) or []
+    """, (mv_date, period))
+    # query_db 在连接失败时返回 None：不能当成“无持仓”返回并缓存，否则故障期间页面显示 0 条
+    if rows is None:
+        raise RuntimeError('查询公募基金持仓聚合失败（数据库连接异常）')
 
     for r in rows:
         r['fund_cnt'] = int(r['fund_cnt'])
@@ -890,7 +901,9 @@ def api_public_fund_industry_share():
 
     agg = {}
     for r in rows:
-        ind = (r.get('industry') or '').strip() or '未分类'
+        ind = (r.get('industry') or '').strip()
+        if not ind or ind in ('-', '--'):   # 个股行业缺失（含占位符 --）统一归入未分类
+            ind = '未分类'
         agg[ind] = agg.get(ind, 0.0) + (r.get('total_mkv_yi') or 0.0)
 
     total = round(sum(agg.values()), 2)
@@ -5002,6 +5015,8 @@ def api_kline():
     # 公募基金持仓占流通股本合计超过 25% 视为基金重仓：补一个【基金重仓】标签（红色由前端统一样式标注）
     # 行业板块列表里若已有“基金重仓”则不重复追加
     if '基金重仓' not in industries and code in _fund_heavy_codes():
+        if len(industries) >= 10:
+            industries.pop()   # 前端只展示前 10 个，避免新增标签挤掉真实行业
         industries.insert(0, '基金重仓')
     # 十大股东/十大流通股东中是否有社保基金持股（用于 K 线行业标签栏）
     holder_tags = []
@@ -5770,8 +5785,16 @@ def page_industry_heat():
     return send_from_directory(PAGE_DIR, '行业热度.html')
 
 
+# 行业热度榜排除的标签类板块：它们不是真实行业（资金面标签/机构重仓/基金重仓），
+# 成分股占比过大，会把真实行业的排名整体挤下去
+HEAT_EXCLUDED_BOARDS = ('资金面标签', '机构重仓', '基金重仓')
+
+
 def _load_industry_whitelist():
     """加载东方财富行业板块/行业板块.csv 的板块名白名单（页面展示与 API 查询共用）。
+
+    文件里是东财原始板块名，需按合并规则（module_industry_tag_merge）转换为库内
+    stock_dfcf_industry_t.board_name 的合并口径，否则合并后的板块会被整批过滤掉。
     文件不存在时返回 None（不过滤）。"""
     import csv as _csv
     csv_path = os.path.join(app.root_path, '东方财富行业板块', '行业板块.csv')
@@ -5782,7 +5805,7 @@ def _load_industry_whitelist():
         for row in _csv.DictReader(f):
             nm = (row.get('board_name') or '').strip()
             if nm:
-                names.add(nm)
+                names.add(merge_tag(nm))
     return names or None
 
 
@@ -5846,6 +5869,10 @@ def api_industry_heat():
             if board_name:
                 sql += " AND board_name LIKE %s"
                 params.append(f'%{board_name}%')
+
+            # 标签类板块（资金面标签/机构重仓/基金重仓）不参与行业热度榜
+            sql += " AND board_name NOT IN (%s,%s,%s)"
+            params.extend(HEAT_EXCLUDED_BOARDS)
 
             sql += f" ORDER BY `{sort_key}` {order}, board_name ASC"
             cur.execute(sql, params)
@@ -6077,6 +6104,9 @@ def api_industry_heat_strong3d():
             if code not in above:
                 continue
             board = m['board_name']
+            # 标签类板块（资金面标签/机构重仓/基金重仓）不参与行业排名
+            if board in HEAT_EXCLUDED_BOARDS:
+                continue
             for d in judge_dates:
                 if d in above[code]:
                     stats[board][d]['total'] += 1
@@ -6142,6 +6172,8 @@ def api_industry_heat_top_stocks():
 
     N_DAYS = 3
     TOP_N = 5
+    # 页面传来的板块名可能是合并前旧口径（历史热度数据），统一转成库内合并标签再匹配
+    query_board = merge_tag(board_name)
     conn = get_mysql_connection()
     if not conn:
         return jsonify({'error': '数据库连接失败'}), 500
@@ -6163,7 +6195,7 @@ def api_industry_heat_top_stocks():
                 LEFT JOIN stock_info_t s
                   ON d.ts_code COLLATE utf8mb4_unicode_ci = s.ts_code COLLATE utf8mb4_unicode_ci
                 WHERE d.board_name COLLATE utf8mb4_unicode_ci = %s AND b.trade_date IN ({ph})
-            """, [board_name] + dates)
+            """, [query_board] + dates)
             data = cur.fetchall()
 
         # 按 ts_code 聚合 3 日换手率
@@ -6230,7 +6262,7 @@ def api_industry_heat_strength_stocks():
                   AND h.short_strength_score IS NOT NULL
                 ORDER BY h.short_strength_score DESC
                 LIMIT %s
-            """, (board_name, trade_date, TOP_N))
+            """, (merge_tag(board_name), trade_date, TOP_N))
             data = cur.fetchall()
         rows = [{
             'ts_code': r['ts_code'],

@@ -1926,8 +1926,8 @@ function ensureTitleStyle() {
     'background:rgba(225,29,72,.2);border-color:rgba(244,63,94,.55);font-weight:600;}';
   document.head.appendChild(st);
 }
-// 资金面标签：红底红字突出显示（行业板块中若含这些名称）
-var HOT_INDUSTRY_TAGS = ['机构重仓', '基金重仓'];
+// 资金面标签：红底红字突出显示（行业板块中若含这些名称；合并口径下为「资金面标签」）
+var HOT_INDUSTRY_TAGS = ['机构重仓', '基金重仓', '资金面标签'];
 function escapeTitleHtml(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

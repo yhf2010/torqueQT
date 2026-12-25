@@ -302,9 +302,10 @@ fi
 
 # 步骤20：公募基金持仓数据（仅 4/8/10 月末同步，其余日期跳过）
 # 公募基金在 4月30日（一季报）、8月31日（半年报）、10月31日（三季报）披露后才会有新数据
+# --periods 2 同时回补上一季度：4/30 那次会补上年报（1231），否则年报持仓永远不会被自动同步
 log "[步骤20/35] 开始执行 公募基金持仓数据 (update_public_fund_stock.py)..."
 if [ "$(date +%m%d)" = "0430" ] || [ "$(date +%m%d)" = "0831" ] || [ "$(date +%m%d)" = "1031" ]; then
-    if run_with_retry ${VENV_PYTHON} update_public_fund_stock.py >> "${LOG_DIR}/update_public_fund_stock_${DATE}.log" 2>&1; then
+    if run_with_retry ${VENV_PYTHON} update_public_fund_stock.py --periods 2 >> "${LOG_DIR}/update_public_fund_stock_${DATE}.log" 2>&1; then
         log "[步骤20/35] ✅ 公募基金持仓数据 (update_public_fund_stock.py) 执行成功"
     else
         log "[步骤20/35] ❌ 公募基金持仓数据 (update_public_fund_stock.py) 执行失败，停止任务"

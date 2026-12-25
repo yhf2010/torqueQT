@@ -192,6 +192,12 @@ function fmtDate(d) {
   const s = String(d);
   return s.length === 8 ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s;
 }
+// 纯文本版：供 textContent / <option> 使用（fmtDate 返回的 HTML 写进 textContent 会显示成字面标签）
+function fmtDateText(d) {
+  if (!d) return '--';
+  const s = String(d);
+  return s.length === 8 ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s;
+}
 function esc(s) {
   return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -201,7 +207,7 @@ function attrEsc(s) {
 }
 
 const PAGE_SIZE = 20;
-let _total = 0, _curPage = 1;
+let _total = 0, _curPage = 1, _reqSeq = 0;
 
 function loadData(page) {
   if (page) _curPage = page;
@@ -219,16 +225,18 @@ function loadData(page) {
   params.append('page', _curPage);
   params.append('page_size', PAGE_SIZE);
 
+  const seq = ++_reqSeq;   // 连点/连续切换时丢弃过期响应，避免旧结果覆盖新筛选
   fetch('/api/public_fund_data?' + params.toString()).then(r => r.json()).then(d => {
+    if (seq !== _reqSeq) return;
     if (d.error) { alert(d.error); return; }
-    document.getElementById('period').textContent = fmtDate(d.period);
+    document.getElementById('period').textContent = fmtDateText(d.period);
     document.getElementById('fundCount').textContent = d.total || 0;
     _total = d.total || 0;
     renderRows(d.funds || []);
     renderPager();
     document.getElementById('footnote').textContent =
-      `共 ${_total} 条 · 持仓来自 public_fund_stock_t（报告期 ${fmtDate(d.period)}） · 份额来自 public_fund_share_t`;
-  }).catch(err => alert('加载失败: ' + err));
+      `共 ${_total} 条 · 持仓来自 public_fund_stock_t（报告期 ${fmtDateText(d.period)}） · 份额来自 public_fund_share_t`;
+  }).catch(err => { if (seq === _reqSeq) alert('加载失败: ' + err); });
 }
 
 function renderRows(funds) {
@@ -266,7 +274,7 @@ function renderPager() {
   const pager = document.getElementById('pager');
   const pagerInfo = document.getElementById('pagerInfo');
   const totalPages = Math.max(1, Math.ceil(_total / PAGE_SIZE));
-  if (_curPage > totalPages) _curPage = totalPages;
+  if (_curPage > totalPages) { loadData(totalPages); return; }   // 总量变小后回到有效页并重新取数
 
   if (totalPages <= 1) {
     pager.innerHTML = '';
@@ -317,7 +325,7 @@ function resetFilter() {
 fetch('/api/public_fund_filters').then(r => r.json()).then(d => {
   if (d.error) return;
   document.getElementById('periodSel').innerHTML = '<option value="">最新</option>' +
-    (d.periods || []).map(p => `<option value="${p}">${fmtDate(p)}</option>`).join('');
+    (d.periods || []).map(p => `<option value="${p}">${fmtDateText(p)}</option>`).join('');
   document.getElementById('typeSel').innerHTML = '<option value="">全部</option>' +
     (d.fund_types || []).map(t => `<option value="${attrEsc(t.name)}">${esc(t.name)}（${t.cnt}）</option>`).join('');
   document.getElementById('mgrList').innerHTML =

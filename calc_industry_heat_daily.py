@@ -239,19 +239,18 @@ def save_to_db(results):
         with connection.cursor() as cursor:
             cursor.execute(CREATE_TABLE_SQL)
             cursor.executemany(UPSERT_SQL, data)
-            # 清理该交易日不在白名单内的旧记录（upsert 只更新不删除，旧行需显式清理）
-            whitelist = load_board_whitelist()
-            if whitelist is not None:
-                trade_date = results[0]['trade_date']
-                names = list(whitelist)
-                placeholders = ','.join(['%s'] * len(names))
-                cursor.execute(
-                    f"DELETE FROM industry_heat_daily_t WHERE trade_date=%s "
-                    f"AND board_name NOT IN ({placeholders})",
-                    [trade_date] + names)
-                deleted = cursor.rowcount
-                if deleted:
-                    print(f"  清理非白名单旧记录: {deleted} 条")
+            # 清理该交易日的旧记录（upsert 只更新不删除，旧行需显式清理）。
+            # 以本次计算结果为准：历史上未合并的原始板块名可能也在白名单内，按白名单删不干净
+            trade_date = results[0]['trade_date']
+            names = [r['board_name'] for r in results]
+            placeholders = ','.join(['%s'] * len(names))
+            cursor.execute(
+                f"DELETE FROM industry_heat_daily_t WHERE trade_date=%s "
+                f"AND board_name NOT IN ({placeholders})",
+                [trade_date] + names)
+            deleted = cursor.rowcount
+            if deleted:
+                print(f"  清理该交易日陈旧板块记录: {deleted} 条")
         connection.commit()
         print(f"✅ 入库 {len(results)} 条行业热度记录")
     except Exception as e:
