@@ -27,6 +27,33 @@ ok()   { echo -e "${C_GREEN}[OK]${C_NC} $*"; }
 warn() { echo -e "${C_YELLOW}[WARN]${C_NC} $*"; }
 err()  { echo -e "${C_RED}[ERR]${C_NC} $*" >&2; }
 
+# ---------------------------- Git 远程仓库绑定 ----------------------------
+GIT_REMOTE_URL="https://github.com/yhf2010/torqueQT.git"
+
+# 把部署目录绑定到远程仓库：拷贝项目时排除了 .git，这里重新初始化并设置 origin。
+# 已有 origin 时改为更新地址；未安装 git 时只告警，不中断部署。
+bind_git_remote() {
+    local dir="$1"
+    if ! command -v git >/dev/null 2>&1; then
+        warn "未安装 git，跳过远程仓库绑定（可后续手动 git init && git remote add origin ${GIT_REMOTE_URL}）"
+        return 0
+    fi
+    (
+        cd "${dir}" || exit 1
+        if [ ! -d .git ]; then
+            git init -q
+            ok "已初始化 Git 仓库: ${dir}/.git"
+        fi
+        if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "${GIT_REMOTE_URL}"
+        else
+            git remote add origin "${GIT_REMOTE_URL}"
+        fi
+        ok "已绑定远程仓库 origin: ${GIT_REMOTE_URL}"
+        log "后续提交: cd ${dir} && git add -A && git commit -m \"更新\" && git push -u origin HEAD"
+    ) || warn "远程仓库绑定失败（不影响部署本身）"
+}
+
 # ---------------------------- 前置检查 ----------------------------
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) ;;
@@ -191,6 +218,8 @@ else
     warn "源目录即部署目录, 跳过拷贝"
 fi
 mkdir -p "${INSTALL_DIR}/cron_logs" "${INSTALL_DIR}/manual_logs" "${INSTALL_DIR}/logs" "${INSTALL_DIR}/backfill_logs"
+# 绑定远程 Git 仓库（.git 不在拷贝范围内，需在部署目录重新初始化）
+bind_git_remote "${INSTALL_DIR}"
 
 # ============================ 4. 创建虚拟环境并安装依赖 ============================
 echo
@@ -361,14 +390,10 @@ fi
 # ============================ 7. 配置定时任务 ============================
 echo
 log "==================== 步骤 7/8: 配置每日定时任务 ===================="
-CRON_SH="${INSTALL_DIR}/run_daily_stock_tasks.sh"
-[[ -f "${CRON_SH}" ]] || { err "定时任务脚本不存在: ${CRON_SH}"; exit 1; }
-cp -p "${CRON_SH}" "${CRON_SH}.bak.$(date +%s)" 2>/dev/null || true
-sed -i "s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"${INSTALL_DIR}\"|" "${CRON_SH}"
-sed -i "s|^VENV_PYTHON=.*|VENV_PYTHON=\"\${SCRIPT_DIR}/.venv/Scripts/python.exe\"|" "${CRON_SH}"
-ok "已配置定时脚本路径"
+CRON_PY="${INSTALL_DIR}/run_daily_stock_tasks.py"
+[[ -f "${CRON_PY}" ]] || { err "定时任务脚本不存在: ${CRON_PY}"; exit 1; }
+ok "定时任务脚本: ${CRON_PY}"
 
-BASH_WIN="$(cygpath -w "$(command -v bash)")"
 INSTALL_WIN="$(cygpath -w "${INSTALL_DIR}")"
 DAILY_BAT="${INSTALL_DIR}/run_daily_stock_tasks.bat"
 {
@@ -376,7 +401,7 @@ DAILY_BAT="${INSTALL_DIR}/run_daily_stock_tasks.bat"
     printf 'cd /d "%s"\r\n' "${INSTALL_WIN}"
     printf 'set PYTHONIOENCODING=utf-8\r\n'
     printf 'set PYTHONUTF8=1\r\n'
-    printf '"%s" -lc "bash ./run_daily_stock_tasks.sh"\r\n' "${BASH_WIN}"
+    printf '"%%~dp0.venv\\Scripts\\python.exe" run_daily_stock_tasks.py\r\n'
 } > "${DAILY_BAT}"
 
 MSYS_NO_PATHCONV=1 schtasks /Create /F /TN "${TASK_DAILY}" /SC WEEKLY \
@@ -441,7 +466,7 @@ echo -e "${C_YELLOW}常用命令（Git Bash）:${C_NC}"
 echo "  启动应用:      MSYS_NO_PATHCONV=1 schtasks /Run /TN ${TASK_APP}"
 echo "  停止应用:      MSYS_NO_PATHCONV=1 schtasks /End /TN ${TASK_APP}"
 echo "  查看日志:      tail -f ${INSTALL_DIR}/logs/app.log"
-echo "  手动跑定时任务: bash ${INSTALL_DIR}/run_daily_stock_tasks.sh"
+echo "  手动跑定时任务: \"%CD%\\.venv\\Scripts\\python.exe\" run_daily_stock_tasks.py"
 echo "  回补历史数据:    PYTHONIOENCODING=utf-8 ${INSTALL_DIR}/.venv/Scripts/python.exe ${INSTALL_DIR}/run_update_history.py --days 300"
 echo
 echo -e "${C_YELLOW}注意事项:${C_NC}"

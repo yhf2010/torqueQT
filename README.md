@@ -49,7 +49,7 @@ BACKFILL_DAYS=0 sudo -E bash deploy_linux.sh
    ```bash
    sudo -u myfirstqt /opt/<APP_NAME>/.venv/bin/python3 /opt/<APP_NAME>/run_update_history.py --days 300
    ```
-7. **配置定时任务**：把 [run_daily_stock_tasks.sh](run_daily_stock_tasks.sh) 的 `SCRIPT_DIR` / `VENV_PYTHON` 改为部署路径，并写入 `myfirstqt` 的 crontab（默认工作日 17:00），保留该用户已有的其他任务。
+7. **配置定时任务**：写入 `myfirstqt` 的 crontab（默认工作日 17:00 调用 `.venv/bin/python3 run_daily_stock_tasks.py`；脚本按 `__file__` 自动定位部署目录与虚拟环境，无需改内部路径），保留该用户已有的其他任务。
 8. **systemd 托管并启动**：生成 `myfirstqt-app.service`（`Restart=always`，日志进 journald），启动后轮询 `/login` 做健康检查，检测到 `ufw` 时放行端口。
 
 部署完成后访问：`http://<服务器IP>:5000/login`
@@ -80,7 +80,7 @@ mysql -uroot -p stock_daily_db < init_stock_daily_db/stock_daily_db_ddl.sql
 APP_HOST=0.0.0.0 APP_PORT=5000 ./.venv/bin/python3 app.py
 
 # 6) 每日任务（crontab -e 追加）
-# 0 17 * * 1-5 /opt/myFirstQT/run_daily_stock_tasks.sh >> /opt/myFirstQT/cron_logs/cron_main_$(date +\%Y\%m\%d).log 2>&1
+# 0 17 * * 1-5 /opt/myFirstQT/.venv/bin/python3 /opt/myFirstQT/run_daily_stock_tasks.py >> /opt/myFirstQT/cron_logs/cron_main_$(date +\%Y\%m\%d).log 2>&1
 ```
 
 生产环境建议用 systemd（见脚本第 8 步生成的 unit 文件），或用 `nohup`/`supervisor` 托管。
@@ -181,12 +181,11 @@ python app.py
 
 #### 2.2.6 每日定时任务
 
-每日编排脚本是 bash 脚本 [run_daily_stock_tasks.sh](run_daily_stock_tasks.sh)，Windows 下需用 Git Bash 或 WSL2 执行（一键部署脚本已自动注册好计划任务 `myFirstQT-daily`，本节为手动配置方式）：
+每日编排脚本是 [run_daily_stock_tasks.py](run_daily_stock_tasks.py)（Python 版，等价于 [run_daily_stock_tasks.sh](run_daily_stock_tasks.sh)），Windows 下无需 Git Bash 即可直接运行（一键部署脚本已自动注册好计划任务 `myFirstQT-daily`，本节为手动配置方式）：
 
-1. 修改脚本内 `SCRIPT_DIR` 为项目目录（Git Bash 风格路径，如 `/d/myFirstQT`）；
-2. 修改 `VENV_PYTHON` 为 Windows 虚拟环境解释器，例如 `"${SCRIPT_DIR}/.venv/Scripts/python.exe"`；
-3. 「任务计划程序」新建任务：触发器设为每周一至周五 18:00，操作为
-   `"C:\Program Files\Git\bin\bash.exe" -lc "/d/myFirstQT/run_daily_stock_tasks.sh >> /d/myFirstQT/cron_logs/cron_main_$(date +\%Y\%m\%d).log 2>&1"`。
+1. 无需修改脚本内部路径：`BASE_DIR` 由 `__file__` 推导，虚拟环境自动定位 `.venv/Scripts/python.exe`；
+2. 「任务计划程序」新建任务：触发器设为每周一至周五 18:00，操作为
+   `"D:\myFirstQT\.venv\Scripts\python.exe" run_daily_stock_tasks.py`，起始位置（工作目录）填项目目录。
 
 不配置定时任务时，也可在页面「手动任务」中按需执行各步骤，「任务与数据监控」页可查看执行状态与日志。
 
@@ -222,7 +221,7 @@ INSTALL_DIR=$HOME/quant DAILY_TIME=17:30 bash deploy_mac.sh
 4. **配置 MySQL**：`brew services start mysql`，等待就绪后设置 root 密码并创建 `stock_daily_db`（`utf8mb4`）。
 5. **同步表结构与初始化数据**：幂等同步 DDL（缺表建表、缺列补列），初始化 `user_login_t`（默认账号 `luckboy/luckboy123`）与 `stock_info_t`。
 6. **回补历史数据**：`run_update_history.py --days 200`（较耗时，可 `tail -f backfill_logs/*/*.log` 观察）。
-7. **配置每日定时任务**：写入 `~/Library/LaunchAgents/com.luckboy.dailystocktasks.plist`（工作日 `DAILY_TIME` 执行 [run_daily_stock_tasks.sh](run_daily_stock_tasks.sh)），并通过 `launchctl bootstrap` 加载（旧系统回退 `launchctl load -w`）。
+7. **配置每日定时任务**：写入 `~/Library/LaunchAgents/com.luckboy.dailystocktasks.plist`（工作日 `DAILY_TIME` 用 `.venv/bin/python3` 执行 [run_daily_stock_tasks.py](run_daily_stock_tasks.py)），并通过 `launchctl bootstrap` 加载（旧系统回退 `launchctl load -w`）。
 8. **配置应用开机自启**：写入 `~/Library/LaunchAgents/com.luckboy.myfirstqt.app.plist`（`RunAtLoad` + `KeepAlive`），启动后轮询 `/login` 做健康检查。
 
 > 定时任务的 Label 与路径和 [module_cron_schedule.py](module_cron_schedule.py) 保持一致，因此「任务与数据监控」页可直接读取/修改执行时间（会写回上面的 plist 并重载 launchd）。
@@ -236,7 +235,7 @@ launchctl list | grep com.luckboy                                   # 查看任�
 launchctl kickstart -k gui/$(id -u)/com.luckboy.myfirstqt.app       # 启动/重启应用
 launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.luckboy.myfirstqt.app.plist   # 停止应用
 tail -f ~/myFirstQT/logs/app.log                                    # 应用日志
-bash ~/myFirstQT/run_daily_stock_tasks.sh                           # 手动跑一次例行任务
+~/myFirstQT/.venv/bin/python3 ~/myFirstQT/run_daily_stock_tasks.py    # 手动跑一次例行任务
 launchctl kickstart -k gui/$(id -u)/com.luckboy.dailystocktasks     # 立即触发定时任务
 ```
 

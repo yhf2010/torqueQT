@@ -37,8 +37,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CRON_LOG_DIR = os.path.join(BASE_DIR, 'cron_logs')
 MANUAL_LOG_DIR = os.path.join(BASE_DIR, 'manual_logs')
 DAILY_SH_PATH = os.path.join(BASE_DIR, 'run_daily_stock_tasks.sh')
+DAILY_PY_PATH = os.path.join(BASE_DIR, 'run_daily_stock_tasks.py')
+# 例行任务清单来源：优先 Python 编排（Windows 无需 bash），缺失时回退 shell 编排
+DAILY_SCRIPT_PATH = DAILY_PY_PATH if os.path.isfile(DAILY_PY_PATH) else DAILY_SH_PATH
 
-# 编排脚本运行期写入的状态标记（run_daily_stock_tasks.sh 启动时创建、退出时清理），
+# 编排脚本运行期写入的状态标记（run_daily_stock_tasks.py/.sh 启动时创建、退出时清理），
 # 用于判断“运行中”是否真实：进程被中断后标记会缺失/过期，页面不再永久显示运行中。
 RUN_PID_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.pid')
 HEARTBEAT_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.heartbeat')
@@ -73,11 +76,57 @@ _CRON_RETRY = re.compile(
 
 
 # ---------------------------------------------------------------------------
-# 一、白名单：从 run_daily_stock_tasks.sh 提取允许执行的脚本
+# 一、白名单与清单：从编排脚本提取（优先 run_daily_stock_tasks.py，回退 .sh）
 # ---------------------------------------------------------------------------
 
+_py_meta_cache = None
+
+
+def _daily_is_py():
+    """当前例行任务清单来源是否为 Python 编排脚本。"""
+    return DAILY_SCRIPT_PATH == DAILY_PY_PATH
+
+
+def _load_py_meta():
+    """ast 解析 run_daily_stock_tasks.py 的 STEPS / BATCH_NAMES（只读源码，不执行）。
+
+    STEPS 元素：(步骤号, 任务名, 脚本, 附加参数, 批次号, 是否仅月末执行)
+    BATCH_NAMES：{批次号: ('第一批', '数据更新')}
+    """
+    global _py_meta_cache
+    if _py_meta_cache is not None:
+        return _py_meta_cache
+    import ast
+    steps, batches = [], {}
+    try:
+        with open(DAILY_PY_PATH, encoding='utf-8') as f:
+            tree = ast.parse(f.read())
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = getattr(node.targets[0], 'id', None)
+            if target == 'STEPS' and isinstance(node.value, ast.List):
+                for elt in node.value.elts:
+                    try:
+                        steps.append([ast.literal_eval(x) for x in elt.elts])
+                    except (ValueError, SyntaxError):
+                        continue
+            elif target == 'BATCH_NAMES' and isinstance(node.value, ast.Dict):
+                for k, v in zip(node.value.keys, node.value.values):
+                    try:
+                        batches[ast.literal_eval(k)] = [ast.literal_eval(x) for x in v.elts]
+                    except (ValueError, SyntaxError):
+                        continue
+    except (OSError, SyntaxError):
+        pass
+    _py_meta_cache = {'steps': steps, 'batches': batches}
+    return _py_meta_cache
+
+
 def get_allowed_scripts():
-    """允许手动触发的任务脚本白名单：从 run_daily_stock_tasks.sh 非注释行提取。"""
+    """允许手动触发的任务脚本白名单：从编排脚本提取步骤里用到的脚本名。"""
+    if _daily_is_py():
+        return {s[2] for s in _load_py_meta()['steps'] if len(s) > 2}
     allowed = set()
     try:
         with open(DAILY_SH_PATH, encoding='utf-8') as f:
@@ -96,13 +145,16 @@ _task_name_cache = None
 
 
 def _load_task_names():
-    """从 run_daily_stock_tasks.sh 注释行提取 脚本名 → 任务名 的映射。
+    """脚本名 → 任务名 的映射。
 
-    注释格式：# 步骤N：任务名称
-    后续非注释行包含脚本名：... script_name.py ...
+    .py 编排直接取 STEPS 的第 2/3 项；.sh 编排从注释行提取（# 步骤N：任务名称）。
     """
     global _task_name_cache
     if _task_name_cache is not None:
+        return _task_name_cache
+
+    if _daily_is_py():
+        _task_name_cache = {s[2]: s[1] for s in _load_py_meta()['steps'] if len(s) > 2}
         return _task_name_cache
 
     _task_name_cache = {}
@@ -140,7 +192,7 @@ _batch_name_cache = None
 
 
 def _load_batch_names():
-    """从 run_daily_stock_tasks.sh 提取 批次序号 → 批次名称 的映射。
+    """批次序号 → 批次名称 的映射（.py 取 BATCH_NAMES，.sh 取 log 横幅/注释）。
 
     优先取脚本中 log 行的批次横幅（实际运行时输出到日志，如
     log "========== 第一批任务：数据更新 =========="），
@@ -149,6 +201,16 @@ def _load_batch_names():
     """
     global _batch_name_cache
     if _batch_name_cache is not None:
+        return _batch_name_cache
+
+    if _daily_is_py():
+        _batch_name_cache = {}
+        for num, val in _load_py_meta()['batches'].items():
+            # ('第一批', '数据更新') → 键取“一”（与日志里的批次序号一致）、值取“数据更新”
+            label = str(val[0]) if val else ''
+            m = re.match(r'^第(.+?)批$', label)
+            _batch_name_cache[m.group(1) if m else str(num)] = (
+                val[-1] if len(val) > 1 else label)
         return _batch_name_cache
 
     _batch_name_cache = {}
@@ -379,18 +441,36 @@ _task_manifest_cache = None
 
 
 def load_task_manifest():
-    """计算层：解析 run_daily_stock_tasks.sh 提取全部例行任务清单。
+    """计算层：提取全部例行任务清单。
 
-    依次扫描 log "..." 输出行：批次横幅更新当前所属批次，
-    "[步骤N/M] 开始执行 任务名 (脚本.py)..." 行登记任务。
+    .py 编排：直接读 STEPS / BATCH_NAMES；
+    .sh 编排：依次扫描 log "..." 输出行（批次横幅更新批次，步骤行登记任务）。
     返回按步骤号升序的任务定义列表：
-      [{'step': '步骤1/26', 'name': 'xxx.py', 'task_name': 'xxx', 'phase': '第N批任务：...'}]
+      [{'step': '步骤1/35', 'name': 'xxx.py', 'task_name': 'xxx', 'phase': '第N批任务：...'}]
     """
     global _task_manifest_cache
     if _task_manifest_cache is not None:
         return _task_manifest_cache
 
     manifest = []
+    if _daily_is_py():
+        meta = _load_py_meta()
+        total = len(meta['steps'])
+        for s in meta['steps']:
+            if len(s) < 3:
+                continue
+            batch = s[4] if len(s) > 4 else 0
+            batch_vals = meta['batches'].get(batch) or ('', '')
+            manifest.append({
+                'step': '步骤%s/%s' % (s[0], total),
+                'name': s[2],
+                'task_name': s[1],
+                'phase': batch_vals[-1] if batch_vals else '',
+            })
+        manifest.sort(key=lambda t: int(re.search(r'(\d+)', str(t['step'])).group(1)))
+        _task_manifest_cache = manifest
+        return manifest
+
     phase = ''
     try:
         with open(DAILY_SH_PATH, encoding='utf-8') as f:
@@ -449,7 +529,7 @@ def _manifest_only_result(manifest, log_dir_exists):
 def parse_cron_run():
     """解析 cron_logs 中最近一次 daily_stock_*.log 编排日志。
 
-    以 run_daily_stock_tasks.sh 的全量任务清单为骨架：日志中出现过的
+    以编排脚本（run_daily_stock_tasks.py，缺失时回退 .sh）的全量任务清单为骨架：日志中出现过的
     任务填充运行状态/时间，未出现的任务状态为 pending（待运行），
     保证页面初始化即展示所有例行任务。
 

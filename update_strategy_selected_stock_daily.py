@@ -6,6 +6,8 @@
 
 功能：读取strategy_selected_stock_daily_t表中10个交易日前的T日(selected_date)的数据，
   回填 T+1～T+10 个交易日内回测指标。
+  行情收盘价来源：stock_daily_t（数据表）优先，数据库缺失的日期用
+  stock_data_train/stock_data_train_{yyyyMM}.csv（2016 年以来全历史日线）补齐。
   回填 strategy_selected_stock_daily_t 表中的回测指标：
     - max_gain_10d：T+1～T+10 个交易日内最高 close 相对 T 日 close 的最大涨幅（%）
     - max_down_10d：T+1～T+10 个交易日内最低 close 相对 T 日 close 的最大跌幅（%）
@@ -41,6 +43,8 @@ import tushare as ts
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from module_mysql_connection import get_mysql_connection, close_connection
+from module_stock_price_source import (TrainCsvCache, fetch_base_close,
+                                       fetch_future_closes, TRAIN_DIR)
 
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
@@ -137,27 +141,6 @@ def fetch_records_by_dates(cursor, dates):
         ORDER BY selected_date, ts_code
     """, dates)
     return cursor.fetchall()
-
-
-def fetch_base_close(cursor, ts_code, trade_date):
-    """T 日收盘价。"""
-    cursor.execute(
-        "SELECT close FROM stock_daily_t WHERE ts_code=%s AND trade_date=%s",
-        (ts_code, trade_date))
-    row = cursor.fetchone()
-    if not row or not row['close'] or float(row['close']) <= 0:
-        return None
-    return float(row['close'])
-
-
-def fetch_future_closes(cursor, ts_code, trade_date):
-    """T 日之后的全部收盘价序列（升序，不限窗口）。"""
-    cursor.execute("""
-        SELECT close FROM stock_daily_t
-        WHERE ts_code=%s AND trade_date>%s AND close>0
-        ORDER BY trade_date ASC
-    """, (ts_code, trade_date))
-    return [float(r['close']) for r in cursor.fetchall()]
 
 
 def fetch_index_inc_map(cursor, dates):
@@ -277,6 +260,13 @@ def main():
             records = fetch_records_by_dates(cursor, dates)
             print(f"📊 共 {len(records)} 条记录")
 
+            # 行情数据源：stock_daily_t 优先，缺失日期用 stock_data_train 历史 CSV 补齐
+            cache = TrainCsvCache()
+            if cache.available:
+                print(f"🗂️ 行情数据源: stock_daily_t（优先）+ {TRAIN_DIR}（补齐）")
+            else:
+                print("🗂️ 行情数据源: 仅 stock_daily_t（未找到 stock_data_train 目录）")
+
             # 同期指数涨幅（与个股无关，按选股日批量计算一次；不满T+10的选股日不在map中）
             index_inc_map = fetch_index_inc_map(cursor, dates)
             print(f"📅 指数侧已满足 T+10 完整窗口的选股日 {len(index_inc_map)} 个"
@@ -285,9 +275,9 @@ def main():
             upd_stock = upd_index = 0
             skip_no_data = 0
             for r in records:
-                base_close = fetch_base_close(cursor, r['ts_code'], r['selected_date'])
+                base_close = fetch_base_close(cursor, cache, r['ts_code'], r['selected_date'])
                 # 个股T日数据缺失时仍可回填同期指数涨幅（该指标与个股行情无关）
-                closes = (fetch_future_closes(cursor, r['ts_code'], r['selected_date'])
+                closes = (fetch_future_closes(cursor, cache, r['ts_code'], r['selected_date'])
                           if base_close is not None else [])
 
                 sets = backfill_record(cursor, r, closes, base_close,

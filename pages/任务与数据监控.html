@@ -220,7 +220,7 @@
 
   <div class="run-all-bar">
     <label>整体单次执行：</label>
-    <button class="btn all" id="runAllBtn">▶ 一键执行全部任务（run_daily_stock_tasks.sh）</button>
+    <button class="btn all" id="runAllBtn">▶ 一键执行全部任务（run_daily_stock_tasks.py）</button>
     <span class="run-all-state" id="runAllState"></span>
     <div class="run-all-detail" id="runAllDetail">
       <p class="detail-head"></p>
@@ -388,7 +388,7 @@ function render(d) {
   // cron_logs 目录缺失 / 无运行日志：只要有任务清单仍展示（全部为待运行）
   if (d.log_dir_exists === false && !hasTasks) {
     document.getElementById('taskBody').innerHTML =
-      '<tr><td colspan="10" class="empty">cron_logs 目录不存在且未找到例行任务清单（run_daily_stock_tasks.sh），定时任务尚未运行过</td></tr>';
+      '<tr><td colspan="10" class="empty">cron_logs 目录不存在且未找到例行任务清单（run_daily_stock_tasks.py），定时任务尚未运行过</td></tr>';
     setKpis('-','-','-','-','-','-');
     document.getElementById('runMeta').textContent = '';
     return;
@@ -650,7 +650,7 @@ document.getElementById('batchRunBtn').addEventListener('click', async function(
   await refresh();
 });
 
-// ---- 整体单次执行 run_daily_stock_tasks.sh ----
+// ---- 整体单次执行 run_daily_stock_tasks.py ----
 var runAllTimer = null;
 var runAllLogShown = false;
 
@@ -659,7 +659,7 @@ function renderRunAll(st) {
   var box = document.getElementById('runAllState');
   if (!st || st.status === 'idle') {
     btn.disabled = false;
-    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
+    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.py）';
     box.textContent = '';
     return;
   }
@@ -671,12 +671,12 @@ function renderRunAll(st) {
       + '（35 个步骤按序执行，单步失败最多重试 3 次，进度可看下表）';
   } else if (st.status === 'skipped') {
     btn.disabled = false;
-    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
+    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.py）';
     html = '<span class="ms-running">⏭ 已跳过</span> 上一轮任务仍在运行，本次未执行'
       + '（退出码 ' + (st.rc || 3) + '），检测于 ' + esc((st.end || '').slice(11));
   } else {
     btn.disabled = false;
-    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
+    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.py）';
     var ok = st.status === 'success';
     html = '<span class="' + (ok ? 'ms-success' : 'ms-failed') + '">'
       + (ok ? '✅ 全部执行成功' : '❌ 执行失败') + '</span>'
@@ -741,7 +741,7 @@ function pollRunAll() {
 }
 
 document.getElementById('runAllBtn').addEventListener('click', async function () {
-  if (!confirm('将在后台按顺序执行全部 33 个定时任务（run_daily_stock_tasks.sh）。\n\n'
+  if (!confirm('将在后台按顺序执行全部 35 个定时任务（run_daily_stock_tasks.py）。\n\n'
     + '注意：若定时调度已在运行，本次会被拒绝（单实例保护）；整体耗时较长。\n确定立即执行？')) return;
   var btn = document.getElementById('runAllBtn');
   btn.disabled = true;
@@ -756,7 +756,7 @@ document.getElementById('runAllBtn').addEventListener('click', async function ()
   } catch (e) {
     alert('请求失败：' + e.message);
     btn.disabled = false;
-    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.sh）';
+    btn.textContent = '▶ 一键执行全部任务（run_daily_stock_tasks.py）';
   }
 });
 

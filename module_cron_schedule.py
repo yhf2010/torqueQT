@@ -20,7 +20,7 @@ import sys
 
 # 例行任务在各平台的标识
 MACOS_PLIST = os.path.expanduser('~/Library/LaunchAgents/com.luckboy.dailystocktasks.plist')
-LINUX_CRON_MARKER = 'run_daily_stock_tasks.sh'
+LINUX_CRON_MARKER = 'run_daily_stock_tasks'   # 同时匹配 .py / .sh 编排脚本
 WINDOWS_TASK_NAME = 'myFirstQT-daily'
 
 

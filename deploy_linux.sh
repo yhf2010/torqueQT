@@ -32,6 +32,33 @@ ok()   { echo -e "${C_GREEN}[OK]${C_NC} $*"; }
 warn() { echo -e "${C_YELLOW}[WARN]${C_NC} $*"; }
 err()  { echo -e "${C_RED}[ERR]${C_NC} $*" >&2; }
 
+# ---------------------------- Git 远程仓库绑定 ----------------------------
+GIT_REMOTE_URL="https://github.com/yhf2010/torqueQT.git"
+
+# 把部署目录绑定到远程仓库：rsync 排除了 .git，这里重新初始化并设置 origin。
+# 已有 origin 时改为更新地址；未安装 git 时只告警，不中断部署。
+bind_git_remote() {
+    local dir="$1"
+    if ! command -v git >/dev/null 2>&1; then
+        warn "未安装 git，跳过远程仓库绑定（可后续手动 git init && git remote add origin ${GIT_REMOTE_URL}）"
+        return 0
+    fi
+    (
+        cd "${dir}" || exit 1
+        if [ ! -d .git ]; then
+            git init -q
+            ok "已初始化 Git 仓库: ${dir}/.git"
+        fi
+        if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "${GIT_REMOTE_URL}"
+        else
+            git remote add origin "${GIT_REMOTE_URL}"
+        fi
+        ok "已绑定远程仓库 origin: ${GIT_REMOTE_URL}"
+        log "后续提交: cd ${dir} && git add -A && git commit -m \"更新\" && git push -u origin HEAD"
+    ) || warn "远程仓库绑定失败（不影响部署本身）"
+}
+
 # ---------------------------- 前置检查 ----------------------------
 if [[ $EUID -ne 0 ]]; then
     err "本脚本需要 root 权限运行, 请使用: sudo bash $0"
@@ -124,6 +151,8 @@ else
     warn "源目录即部署目录, 跳过拷贝"
 fi
 mkdir -p "${INSTALL_DIR}/cron_logs" "${INSTALL_DIR}/manual_logs" "${INSTALL_DIR}/logs" "${INSTALL_DIR}/backfill_logs"
+# 绑定远程 Git 仓库（.git 不在同步范围内，需在部署目录重新初始化）
+bind_git_remote "${INSTALL_DIR}"
 chown -R "${APP_USER}:${APP_USER}" "${INSTALL_DIR}"
 
 # ============================ 3. 创建 Python 虚拟环境并安装依赖 ============================
@@ -356,30 +385,29 @@ fi
 # ============================ 7. 配置定时任务 ============================
 echo
 log "==================== 步骤 7/8: 配置定时任务 ===================="
-CRON_SH="${INSTALL_DIR}/run_daily_stock_tasks.sh"
+CRON_PY="${INSTALL_DIR}/run_daily_stock_tasks.py"
 
-if [[ ! -f "${CRON_SH}" ]]; then
-    err "定时任务脚本不存在: ${CRON_SH}"
+if [[ ! -f "${CRON_PY}" ]]; then
+    err "定时任务脚本不存在: ${CRON_PY}"
     exit 1
 fi
 
-# 修改 SCRIPT_DIR / VENV_PYTHON 为部署目录
-cp -p "${CRON_SH}" "${CRON_SH}.bak.$(date +%s)" 2>/dev/null || true
-sed -i "s|^SCRIPT_DIR=.*|SCRIPT_DIR=\"${INSTALL_DIR}\"|" "${CRON_SH}"
-sed -i "s|^VENV_PYTHON=.*|VENV_PYTHON=\"\${SCRIPT_DIR}/.venv/bin/python3\"|" "${CRON_SH}"
-chmod +x "${CRON_SH}"
-chown "${APP_USER}:${APP_USER}" "${CRON_SH}"
-ok "已配置定时脚本路径: ${INSTALL_DIR}"
+# Python 编排脚本按 __file__ 自行推导部署目录与虚拟环境解释器，无需再改写内部路径
+chmod +x "${CRON_PY}"
+chown "${APP_USER}:${APP_USER}" "${CRON_PY}"
+ok "定时任务脚本: ${CRON_PY}"
 
 # 写入 crontab(保留 APP_USER 已有的其他任务，避免重复)
-CRON_LINE="${CRON_SCHEDULE} ${CRON_SH} >> ${INSTALL_DIR}/cron_logs/cron_main_\$(date +\%Y\%m\%d).log 2>&1"
+CRON_CMD="${INSTALL_DIR}/.venv/bin/python3 ${CRON_PY}"
+CRON_LINE="${CRON_SCHEDULE} ${CRON_CMD} >> ${INSTALL_DIR}/cron_logs/cron_main_\$(date +\%Y\%m\%d).log 2>&1"
 TEMP_CRON="/tmp/crontab_${APP_USER}.txt"
 sudo -u "${APP_USER}" crontab -l > "${TEMP_CRON}" 2>/dev/null || echo "" > "${TEMP_CRON}"
-grep -v -F "${CRON_SH}" "${TEMP_CRON}" > "${TEMP_CRON}.new" || true
+# 用脚本名（不带扩展名）过滤，.sh / .py 两种历史条目都能被替换掉
+grep -v -F "run_daily_stock_tasks" "${TEMP_CRON}" > "${TEMP_CRON}.new" || true
 echo "${CRON_LINE}" >> "${TEMP_CRON}.new"
 sudo -u "${APP_USER}" crontab "${TEMP_CRON}.new"
 rm -f "${TEMP_CRON}" "${TEMP_CRON}.new"
-ok "定时任务已创建: ${CRON_SCHEDULE} ${CRON_SH}"
+ok "定时任务已创建: ${CRON_SCHEDULE} ${CRON_CMD}"
 
 # ============================ 8. 配置 systemd 并启动 app.py ============================
 echo

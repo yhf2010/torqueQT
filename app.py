@@ -66,32 +66,6 @@ _VENV_PY = (os.path.join(BASE_DIR, '.venv', 'Scripts', 'python.exe')
             if os.name == 'nt' else os.path.join(BASE_DIR, '.venv', 'bin', 'python3'))
 
 
-def _bash_path():
-    """返回可用的 bash 路径（Windows 下自动定位 Git Bash；找不到返回 None）。"""
-    if os.name != 'nt':
-        return '/bin/bash'
-    import shutil
-    for p in (r'C:\Program Files\Git\bin\bash.exe',
-              r'C:\Program Files\Git\usr\bin\bash.exe',
-              r'C:\Program Files (x86)\Git\bin\bash.exe'):
-        if os.path.exists(p):
-            return p
-    # Git 已加入系统 PATH 时退回到 PATH 查找；需排除 WSL 的
-    # C:\Windows\System32\bash.exe（它不识别 /c/xxx 路径，跑不了本项目脚本）
-    found = shutil.which('bash')
-    if found and 'system32' in found.replace('/', '\\').lower():
-        return None
-    return found
-
-
-def _bash_script_arg(path):
-    """Windows 下把 C:\\xxx 转成 Git Bash 可识别的 /c/xxx。"""
-    if os.name != 'nt':
-        return path
-    p = path.replace('\\', '/')
-    return re.sub(r'^([A-Za-z]):/', lambda m: '/' + m.group(1).lower() + '/', p)
-
-
 def _lock_fd(fd, unlock=False):
     """跨平台非阻塞文件锁：Unix 用 flock，Windows 用 msvcrt.locking。"""
     if fcntl:
@@ -1576,7 +1550,7 @@ def api_stock_list():
 
 @app.route('/cron')
 def cron_monitor():
-    """功能：任务与数据监控页：展示当天定时任务（run_daily_stock_tasks.sh）执行情况。
+    """功能：任务与数据监控页：展示当天定时任务（run_daily_stock_tasks.py）执行情况。
 
     方法：GET
     参数：无
@@ -2803,7 +2777,7 @@ def api_cron_tasks():
     参数：无（任务清单与当天状态由后端实时组装）
     返回：JSON（含 log_dir_exists/has_run/tasks 等字段）
 
-    解析以 run_daily_stock_tasks.sh 全量任务清单为骨架：已运行的填充状态，
+    解析以 run_daily_stock_tasks.py 全量任务清单为骨架：已运行的填充状态，
         未运行的 status=pending（待运行），保证页面初始化即展示所有例行任务。
         有运行日志时将结果写入 task_run_log_t 表持久化（仅已运行任务）。"""
     data = parse_cron_run()
@@ -3029,10 +3003,10 @@ def api_cron_run_batch():
 
 
 # ---------------------------------------------------------------------------
-# 整体单次执行：run_daily_stock_tasks.sh（35 步全流程编排，等同定时调度手动跑一次）
+# 整体单次执行：run_daily_stock_tasks.py（35 步全流程编排，等同定时调度手动跑一次）
 # ---------------------------------------------------------------------------
 
-_RUN_ALL_SCRIPT = 'run_daily_stock_tasks.sh'
+_RUN_ALL_SCRIPT = 'run_daily_stock_tasks.py'
 _run_all_state = {'status': 'idle'}   # idle | running | success | failed
 _run_all_lock = threading.Lock()
 
@@ -3052,14 +3026,14 @@ def _reap_run_all_process(proc, started, log_fp):
 
 @app.route('/api/cron_run_all', methods=['POST'])
 def api_cron_run_all():
-    """功能：后台整体单次执行 run_daily_stock_tasks.sh（35 步全流程）。
+    """功能：后台整体单次执行 run_daily_stock_tasks.py（35 步全流程）。
 
     方法：POST
     参数：无
     返回：JSON {ok, state, error}
 
-    脚本自身将各步骤日志写入 cron_logs/，并清空重建该目录；
-        包装层 stdout（编排日志 tee 输出）额外落盘到 manual_logs/ 便于在线查看。"""
+    编排脚本自身将各步骤日志写入 cron_logs/；
+        包装层 stdout（编排日志输出）额外落盘到 manual_logs/ 便于在线查看。"""
     with _run_all_lock:
         if _run_all_state.get('status') == 'running':
             return jsonify({'error': '全量任务正在执行中，请勿重复触发',
@@ -3072,18 +3046,15 @@ def api_cron_run_all():
         script_path = os.path.join(BASE_DIR, _RUN_ALL_SCRIPT)
         if not os.path.isfile(script_path):
             return jsonify({'error': '编排脚本不存在'}), 404
-        # Windows 上该流程依赖 Git Bash；未安装时给出明确提示，避免模糊的启动失败
-        bash_exe = _bash_path()
-        if not bash_exe:
-            return jsonify({'error': '未找到 bash：请先安装 Git for Windows'
-                                      '（https://git-scm.com/download/win）后重试'}), 503
+        # 用虚拟环境解释器直接运行 .py 编排，不依赖 bash（Windows 无需 Git Bash）
+        py_exe = _VENV_PY if os.path.isfile(_VENV_PY) else sys.executable
 
         os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
         started = datetime.now()
         log_name = 'manual_run_all_%s.log' % started.strftime('%Y%m%d_%H%M%S')
         log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
         try:
-            proc = subprocess.Popen([bash_exe, _bash_script_arg(script_path)],
+            proc = subprocess.Popen([py_exe, script_path],
                                     cwd=BASE_DIR, stdout=log_fp, stderr=subprocess.STDOUT)
         except OSError as e:
             log_fp.close()

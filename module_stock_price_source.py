@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+"""
+回测行情取数模块：数据库优先 + stock_data_train CSV 补齐。
+
+优先级说明：
+  1. stock_daily_t 中已有的收盘价优先（数据表口径，含最新交易日）；
+  2. 数据库缺失的日期，用 stock_data_train/stock_data_train_{yyyyMM}.csv 补齐
+     （2016 年以来全历史日线，按月份懒加载并缓存，未部署该目录时自动退化为纯数据库）。
+
+对外接口：
+  TrainCsvCache                  CSV 缓存（按月份加载，单月一次 groupby）
+  fetch_base_close(cursor, cache, ts_code, trade_date)       T 日收盘价
+  fetch_future_closes(cursor, cache, ts_code, trade_date)    T 日之后收盘价序列（升序）
+"""
+
+import os
+
+import pandas as pd
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TRAIN_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+
+# 未来窗口最多跨 3 个月（20 个交易日 < 1 个月，留足跨月与长假余量）
+MAX_MONTHS_AHEAD = 3
+
+
+class TrainCsvCache:
+    """stock_data_train 月度 CSV 的懒加载缓存。
+
+    内存结构：{yyyyMM: {ts_code: (dates:int64[], closes:float64[])}}，
+    只加载本次回测实际涉及的月份，单月约 4~6 万个交易日记录。
+    """
+
+    def __init__(self, data_dir=TRAIN_DIR):
+        self.data_dir = data_dir
+        self._months = {}
+        self.available = os.path.isdir(data_dir)
+
+    def _load_month(self, ym):
+        if ym in self._months:
+            return self._months[ym]
+        data = {}
+        path = os.path.join(self.data_dir, 'stock_data_train_%s.csv' % ym)
+        if os.path.isfile(path):
+            df = pd.read_csv(
+                path, encoding='utf-8-sig', usecols=['股票代码', '日期', '收盘价'],
+                dtype={'股票代码': str, '日期': 'int64', '收盘价': float})
+            df = df[df['收盘价'] > 0]
+            for code, g in df.groupby('股票代码', sort=False):
+                g = g.sort_values('日期')
+                data[code] = (g['日期'].to_numpy(), g['收盘价'].to_numpy())
+        self._months[ym] = data
+        return data
+
+    @staticmethod
+    def _month_keys(date_int, n):
+        """从 date_int(YYYYMMDD) 起连续 n 个自然月（'yyyyMM'）。"""
+        y, m = date_int // 10000, date_int // 100 % 100
+        keys = []
+        for _ in range(n):
+            keys.append('%04d%02d' % (y, m))
+            m += 1
+            if m > 12:
+                m, y = 1, y + 1
+        return keys
+
+    def base_close(self, ts_code, trade_date):
+        """CSV 中该交易日的收盘价；没有则返回 None。"""
+        trade_date = int(trade_date)
+        for ym in self._month_keys(trade_date, 1):
+            arr = self._load_month(ym).get(ts_code)
+            if arr is None:
+                continue
+            dates, closes = arr
+            pos = dates.searchsorted(trade_date)
+            if pos < len(dates) and dates[pos] == trade_date:
+                return float(closes[pos])
+        return None
+
+    def future_closes(self, ts_code, trade_date, months=MAX_MONTHS_AHEAD):
+        """CSV 中 T 日之后的收盘价，返回 {交易日(YYYYMMDD): 收盘价}。"""
+        trade_date = int(trade_date)
+        out = {}
+        for ym in self._month_keys(trade_date, months):
+            arr = self._load_month(ym).get(ts_code)
+            if arr is None:
+                continue
+            dates, closes = arr
+            for d, c in zip(dates[dates > trade_date], closes[dates > trade_date]):
+                out[int(d)] = float(c)
+        return out
+
+
+def fetch_base_close(cursor, cache, ts_code, trade_date):
+    """T 日收盘价：stock_daily_t 优先，缺失时用 stock_data_train 补齐。"""
+    cursor.execute(
+        "SELECT close FROM stock_daily_t WHERE ts_code=%s AND trade_date=%s",
+        (ts_code, trade_date))
+    row = cursor.fetchone()
+    if row and row['close'] and float(row['close']) > 0:
+        return float(row['close'])
+    return cache.base_close(ts_code, trade_date)
+
+
+def fetch_future_closes(cursor, cache, ts_code, trade_date, need=20):
+    """T 日之后收盘价序列（按交易日升序）。
+
+    数据库与 CSV 按日期合并：同一天两边都有时以 stock_daily_t 为准，
+    CSV 用于补齐数据库未覆盖的日期（数据库只有近期数据）。
+    由调用方按 10 / 20 日窗口截取。
+    """
+    cursor.execute("""
+        SELECT trade_date, close FROM stock_daily_t
+        WHERE ts_code=%s AND trade_date>%s AND close>0
+        ORDER BY trade_date ASC
+    """, (ts_code, trade_date))
+    db_rows = {int(r['trade_date']): float(r['close']) for r in cursor.fetchall()}
+
+    merged = cache.future_closes(ts_code, trade_date)
+    merged.update(db_rows)      # 数据库优先
+    if len(merged) < need:
+        # 长期停牌等极端情况：3 个月内凑不满窗口时，扩展到 12 个月再合并一次
+        merged.update(cache.future_closes(ts_code, trade_date, months=12))
+        merged.update(db_rows)
+    return [merged[d] for d in sorted(merged)]

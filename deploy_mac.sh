@@ -41,6 +41,33 @@ err()  { echo -e "${C_RED}[ERR]${C_NC} $*" >&2; }
 
 py_ok() { "$1" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 8) else 1)' >/dev/null 2>&1; }
 
+# ---------------------------- Git 远程仓库绑定 ----------------------------
+GIT_REMOTE_URL="https://github.com/yhf2010/torqueQT.git"
+
+# 把部署目录绑定到远程仓库：拷贝项目时排除了 .git，这里重新初始化并设置 origin。
+# 已有 origin 时改为更新地址；未安装 git 时只告警，不中断部署。
+bind_git_remote() {
+    local dir="$1"
+    if ! command -v git >/dev/null 2>&1; then
+        warn "未安装 git，跳过远程仓库绑定（可后续手动 git init && git remote add origin ${GIT_REMOTE_URL}）"
+        return 0
+    fi
+    (
+        cd "${dir}" || exit 1
+        if [ ! -d .git ]; then
+            git init -q
+            ok "已初始化 Git 仓库: ${dir}/.git"
+        fi
+        if git remote get-url origin >/dev/null 2>&1; then
+            git remote set-url origin "${GIT_REMOTE_URL}"
+        else
+            git remote add origin "${GIT_REMOTE_URL}"
+        fi
+        ok "已绑定远程仓库 origin: ${GIT_REMOTE_URL}"
+        log "后续提交: cd ${dir} && git add -A && git commit -m \"更新\" && git push -u origin HEAD"
+    ) || warn "远程仓库绑定失败（不影响部署本身）"
+}
+
 # ---------------------------- 前置检查 ----------------------------
 if [[ "$(uname -s)" != "Darwin" ]]; then
     err "本脚本仅适用于 macOS（当前系统: $(uname -s)）"
@@ -151,6 +178,8 @@ fi
 mkdir -p "${INSTALL_DIR}/cron_logs" "${INSTALL_DIR}/manual_logs" \
          "${INSTALL_DIR}/logs" "${INSTALL_DIR}/backfill_logs"
 chmod +x "${INSTALL_DIR}/run_daily_stock_tasks.sh" 2>/dev/null || true
+# 绑定远程 Git 仓库（.git 不在拷贝范围内，需在部署目录重新初始化）
+bind_git_remote "${INSTALL_DIR}"
 
 # ============================ 3. 创建虚拟环境并安装依赖 ============================
 echo
@@ -389,8 +418,8 @@ mkdir -p "${PLIST_DIR}"
     <string>${DAILY_LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
-        <string>${INSTALL_DIR}/run_daily_stock_tasks.sh</string>
+        <string>${INSTALL_DIR}/.venv/bin/python3</string>
+        <string>${INSTALL_DIR}/run_daily_stock_tasks.py</string>
     </array>
     <key>WorkingDirectory</key>
     <string>${INSTALL_DIR}</string>
@@ -521,7 +550,7 @@ echo "  查看任务列表:  launchctl list | grep com.luckboy"
 echo "  启动应用:      launchctl kickstart -k gui/${UID_NUM}/${APP_LABEL}"
 echo "  停止应用:      launchctl bootout gui/${UID_NUM} ${APP_PLIST}"
 echo "  查看应用日志:  tail -f ${INSTALL_DIR}/logs/app.log"
-echo "  手动跑例行任务: bash ${INSTALL_DIR}/run_daily_stock_tasks.sh"
+echo "  手动跑例行任务: ${INSTALL_DIR}/.venv/bin/python3 ${INSTALL_DIR}/run_daily_stock_tasks.py"
 echo "  立即触发定时任务: launchctl kickstart -k gui/${UID_NUM}/${DAILY_LABEL}"
 echo "  回补历史数据:  PYTHONIOENCODING=utf-8 ${VENV_PY} ${INSTALL_DIR}/run_update_history.py --days 300"
 echo
