@@ -2,11 +2,11 @@
 # -*- coding: utf-8 -*-
 
 """
-回测行情取数模块：数据库优先 + stock_data_train CSV 补齐。
+回测行情取数模块：数据库优先 + stock_history_data CSV 补齐。
 
 优先级说明：
   1. stock_daily_t 中已有的收盘价优先（数据表口径，含最新交易日）；
-  2. 数据库缺失的日期，用 stock_data_train/stock_data_train_{yyyyMM}.csv 补齐
+  2. 数据库缺失的日期，用 stock_history_data/stock_data_train_{yyyyMM}.csv 补齐
      （2016 年以来全历史日线，按月份懒加载并缓存，未部署该目录时自动退化为纯数据库）。
 
 对外接口：
@@ -21,14 +21,14 @@ import numpy as np
 import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-TRAIN_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+TRAIN_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 
 # 未来窗口最多跨 3 个月（20 个交易日 < 1 个月，留足跨月与长假余量）
 MAX_MONTHS_AHEAD = 3
 
 
 class TrainCsvCache:
-    """stock_data_train 月度 CSV 的懒加载缓存。
+    """stock_history_data 月度 CSV 的懒加载缓存。
 
     内存结构：{yyyyMM: {ts_code: (dates:int64[], closes:float64[])}}，
     只加载本次回测实际涉及的月份，单月约 4~6 万个交易日记录。
@@ -95,7 +95,7 @@ class TrainCsvCache:
 
 
 def fetch_base_close(cursor, cache, ts_code, trade_date):
-    """T 日收盘价：stock_daily_t 优先，缺失时用 stock_data_train 补齐。"""
+    """T 日收盘价：stock_daily_t 优先，缺失时用 stock_history_data 补齐。"""
     cursor.execute(
         "SELECT close FROM stock_daily_t WHERE ts_code=%s AND trade_date=%s",
         (ts_code, trade_date))
@@ -187,7 +187,7 @@ def load_price_panel(cursor, codes, start_date, end_date, data_dir=None):
 
 
 def load_index_series(ts_code, start_date, end_date, data_dir=None):
-    """从 stock_data_train/index_data_train_*.csv 读取指数收盘价，返回 (dates[], closes[])。"""
+    """从 stock_history_data/index_data_train_*.csv 读取指数收盘价，返回 (dates[], closes[])。"""
     data_dir = data_dir or TRAIN_DIR
     start_date, end_date = int(start_date), int(end_date)
     frames = []

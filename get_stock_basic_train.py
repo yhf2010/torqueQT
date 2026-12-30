@@ -6,7 +6,7 @@
 
 数据来源：tushare pro `daily_basic` 接口，按交易日批量拉取全市场（每交易日 1 次调用）。
 时间范围：20160105 ~ 20261228（默认，可用 --start / --end 覆盖）。
-输出：stock_data_train/basic_data_train_{yyyyMM}.csv，每月一个文件，
+输出：stock_history_data/basic_data_train_{yyyyMM}.csv，每月一个文件，
       列固定为：股票代码 日期 总市值 流通市值 换手率 换手率_自由流通
       （日期为 YYYYMMDD；市值单位「万元」、换手率单位「%」，均为 tushare 原始口径）
 
@@ -31,7 +31,7 @@ import tushare as ts
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-OUTPUT_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+OUTPUT_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 
 DEFAULT_START_DATE = '20160105'
 DEFAULT_END_DATE = '20261228'

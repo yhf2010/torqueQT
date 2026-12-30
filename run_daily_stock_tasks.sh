@@ -330,7 +330,7 @@ fi
 
 # 步骤22：训练数据月度拉取（每月 1 日与 13 日各执行一次，拉取上一个自然月的全部交易日）
 # get_stock_basic_train.py / get_stock_data_train.py / get_index_data_train.py 按月输出
-# CSV 到 stock_data_train/ 目录供历史回测使用；--overwrite 保证上月文件完整重生成。
+# CSV 到 stock_history_data/ 目录供历史回测使用；--overwrite 保证上月文件完整重生成。
 # 13 日那次用于补拉/修正 1 日拉取时可能尚未完整落库的上月数据。
 log "[步骤22/36] 开始执行 训练数据月度拉取 (get_*_train.py)..."
 if [ "$(date +%d)" = "01" ] || [ "$(date +%d)" = "13" ]; then

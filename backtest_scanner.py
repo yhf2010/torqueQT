@@ -9,11 +9,11 @@
 模拟"当日执行"的行为，收集符合条件的 (ts_code, trade_date, stock_name, strategy) 记录。
 
 数据源（按优先级）：
-  1. stock_data_train/stock_data_train_{yyyyMM}.csv  2016 年至今全市场日线（主力数据源）
-  2. stock_data_train/basic_data_train_{yyyyMM}.csv  同期市值/换手率（可选，
+  1. stock_history_data/stock_data_train_{yyyyMM}.csv  2016 年至今全市场日线（主力数据源）
+  2. stock_history_data/basic_data_train_{yyyyMM}.csv  同期市值/换手率（可选，
      缺失时 total_mv / circ_mv 为 None，按市值过滤的策略将选不出股票）
   3. stock_daily_t 覆盖同名交易日的行情（数据库优先，保证近期数据与实盘口径一致）
-  4. stock_data_train/index_data_train_{yyyyMM}.csv  交易日历（上证指数）
+  4. stock_history_data/index_data_train_{yyyyMM}.csv  交易日历（上证指数）
 
 派生字段：pre_close / pct_chg / ma5 / ma30 由收盘价序列在本地计算，
 CSV 无复权因子，qfq_adj_factor 统一填 1.0（即不复权口径）。
@@ -81,13 +81,35 @@ STRATEGY_REGISTRY = {
         'type': 'list',
         'label': 'V形反转选股',
     },
+    'MA30MA5缠绕选股': {
+        'module': 'select_ma30_ma5_entwine',
+        'analyze': 'analyze_for_backtest',
+        # 切片内 MA5/MA30 需自算：30 根预热 + 30 个有效偏离值（C4），C3 再要 10 根
+        'min_lookback': 60,
+        'type': 'list',
+        'label': 'MA30MA5缠绕选股',
+    },
+    '30日均线斜率选股': {
+        'module': 'select_ma30_xielv',
+        'analyze': 'analyze_for_backtest',
+        'min_lookback': 70,   # MIN_BARS = MA_PERIOD(30) + SLOPE_WINDOW(40)
+        'type': 'df',
+        'label': '30日均线斜率选股',
+    },
+    '波浪理论2浪末/3浪初': {
+        'module': 'select_wave23_scanner',
+        'analyze': 'analyze_for_backtest',
+        'min_lookback': 120,   # MAX_KLINES（识别下限 MIN_KLINES=60 根）
+        'type': 'df',
+        'label': '波浪理论2浪末/3浪初',
+    },
 }
 
 
 # ===============================================================
-# 历史行情数据源：stock_data_train 月度 CSV + stock_daily_t 覆盖
+# 历史行情数据源：stock_history_data 月度 CSV + stock_daily_t 覆盖
 # ===============================================================
-TRAIN_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+TRAIN_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 PRICE_PREFIX = 'stock_data_train_'
 BASIC_PREFIX = 'basic_data_train_'
 CALENDAR_INDEX = '000001.SH'   # 交易日历取上证指数 CSV
@@ -139,7 +161,7 @@ def _month_keys(start_date, end_date):
 
 
 class TrainMarketData:
-    """stock_data_train 月度 CSV 的懒加载缓存（按月读、按月缓存）。
+    """stock_history_data 月度 CSV 的懒加载缓存（按月读、按月缓存）。
 
     只加载扫描涉及的月份，避免把 2016 年至今全历史一次性读进内存；
     单月个股行情约 10 万行、市值约 10 万行。
@@ -485,7 +507,7 @@ def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
       end_date:      结束日期 YYYYMMDD
       progress_cb:   可选回调 progress_cb(done, total, current_date)；
                     返回真值表示请求取消扫描，函数立即返回 {'cancelled': True}
-      data_dir:      stock_data_train 目录（默认项目内 stock_data_train）
+      data_dir:      stock_history_data 目录（默认项目内 stock_history_data）
       workers:       并行进程数（按自然月分块并行；1 = 串行，适合 Web 任务里带进度回调）
 
     返回：
@@ -502,8 +524,8 @@ def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
 
     feed = TrainMarketData(data_dir or TRAIN_DIR)
     lookback_days = max(int(reg['min_lookback']), MIN_LOOKBACK_DAYS)
-    source = ('stock_data_train CSV（2016 至今）+ stock_daily_t 覆盖'
-              if feed.available else '仅 stock_daily_t（未找到 stock_data_train 目录）')
+    source = ('stock_history_data CSV（2016 至今）+ stock_daily_t 覆盖'
+              if feed.available else '仅 stock_daily_t（未找到 stock_history_data 目录）')
     print(f"📊 扫描策略 [{strategy_name}] {start_date} ~ {end_date}，共 {len(trade_dates)} 个交易日")
     print(f"  行情数据源: {source}")
     print(f"  回看窗口: {lookback_days} 个交易日")
@@ -610,11 +632,11 @@ def available_strategies():
 
 if __name__ == '__main__':
     import argparse
-    ap = argparse.ArgumentParser(description='策略回测扫描器（历史数据源：stock_data_train CSV）')
+    ap = argparse.ArgumentParser(description='策略回测扫描器（历史数据源：stock_history_data CSV）')
     ap.add_argument('--strategy', help='策略名，如 "120日新高选股策略"')
     ap.add_argument('--start', help='起始日期 YYYYMMDD（可早至 2016 年）')
     ap.add_argument('--end', help='结束日期 YYYYMMDD')
-    ap.add_argument('--data-dir', default=None, help='stock_data_train 目录，默认项目内')
+    ap.add_argument('--data-dir', default=None, help='stock_history_data 目录，默认项目内')
     ap.add_argument('--workers', type=int, default=1,
                     help='并行进程数（按自然月分块并行，默认 1；长区间建议 4~8）')
     ap.add_argument('--list', action='store_true', help='列出已注册策略')

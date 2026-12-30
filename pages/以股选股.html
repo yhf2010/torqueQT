@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>以股选股 - 力矩量化选股平台</title>
+<title>相似选股 - 力矩量化选股平台</title>
 <script src="/static/echarts.min.js"></script>
 <script>if (typeof echarts === "undefined") { document.write('<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"><\/script>'); }</script>
 <script src="/static/kline_chart.js"></script>
@@ -91,7 +91,7 @@
     <a href="/strategy">选股策略</a>
     <a href="/backtest">策略选股与分析</a>
     <a href="/market-overview">大盘指标概览</a>
-    <a href="/industry-heat">行业热度</a>
+    <a href="/industry-heat">行业热点</a>
     <a href="/my_stocks">我的股票池</a>
     <a href="/monitor">股票监控</a>
     <a href="/analyzer">智能分析</a>
@@ -105,7 +105,7 @@
 
 <div class="container">
   <div class="param-panel">
-    <h2 id="strategyTitle">以股选股</h2>
+    <h2 id="strategyTitle">相似选股</h2>
     <div class="param-row" id="paramRow"></div>
     <div class="status-bar" id="statusBar"></div>
   </div>
@@ -199,7 +199,7 @@ if (STRATEGY_CONFIG[urlScript]) {
     </label>`;
   }).join('') + `<button class="btn-run" id="runBtn" onclick="runFindSimilar()">查询相似股票</button>`;
 } else {
-  document.getElementById('paramRow').innerHTML = '<p style="color:#888;">请在首页选择一个以股选股策略</p>';
+  document.getElementById('paramRow').innerHTML = '<p style="color:#888;">请在首页选择一个相似选股策略</p>';
 }
 
 function getParams() {

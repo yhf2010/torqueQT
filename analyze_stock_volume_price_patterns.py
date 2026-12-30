@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-量价形态统计：从 stock_data_train/*.csv 挖掘「买入后上涨概率较高」的量价形态。
+量价形态统计：从 stock_history_data/*.csv 挖掘「买入后上涨概率较高」的量价形态。
 
 统计口径（避免未来函数）：
   信号日 T 收盘后识别形态 → T+1 开盘价买入（开盘涨停视为买不进，剔除）
@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+DATA_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 OUT_JSON = '/tmp/pv_pattern_stats.json'
 
 MIN_HISTORY = 25          # 计算 20 日均量/区间高低点所需的最少历史长度

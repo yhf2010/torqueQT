@@ -170,6 +170,14 @@ def analyze_ma30_slope(df: pd.DataFrame) -> list:
     return results
 
 
+def analyze_for_backtest(df, target_date=None):
+    """回测扫描入口：直接复用 analyze_ma30_slope 的三项过滤，只返回 ts_code/stock_name。"""
+    if df is None or len(df) == 0:
+        return []
+    return [{'ts_code': r['ts_code'], 'stock_name': r.get('stock_name') or ''}
+            for r in analyze_ma30_slope(df)]
+
+
 def main():
     print("=" * 60)
     print("📊 30日均线斜率选股模型")

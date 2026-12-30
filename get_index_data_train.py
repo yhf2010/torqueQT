@@ -6,7 +6,7 @@
 
 数据来源：tushare pro `index_daily` 接口（每个指数 1 次调用覆盖整段区间）。
 时间范围：20160105 ~ 20261228（默认，可用 --start / --end 覆盖）。
-输出：stock_data_train/index_data_train_{yyyyMM}.csv（与个股训练数据同目录、不同前缀），
+输出：stock_history_data/index_data_train_{yyyyMM}.csv（与个股训练数据同目录、不同前缀），
       列固定为：指数代码 日期 开盘价 收盘价 最高价 最低价 成交量 成交额
       （日期为 YYYYMMDD；成交量单位「手」、成交额单位「千元」，均为 tushare 原始口径）
 
@@ -28,7 +28,7 @@ import tushare as ts
 pro = ts.pro_api('228556619d635e28811329f4ecf6c70ae9ab57cc7a4e4d9b3b540ff3')
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-OUTPUT_DIR = os.path.join(BASE_DIR, 'stock_data_train')
+OUTPUT_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 
 DEFAULT_START_DATE = '20160105'
 DEFAULT_END_DATE = '20261228'

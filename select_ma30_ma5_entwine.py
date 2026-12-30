@@ -317,6 +317,19 @@ def analyze_stocks(data):
     return result, latest_date, len(stock_data), cnt_no_latest, cnt_filter
 
 
+def analyze_for_backtest(records, target_date=None):
+    """回测扫描入口：复用 analyze_stocks 的全部过滤条件，只返回 ts_code/stock_name。
+
+    records 为回测切片 list[dict]（trade_date 为字符串），口径与实盘一致；
+    切片内 MA5/MA30 由扫描器自算，需 ~60 根 bar 预热才有 30 个有效偏离值。
+    """
+    if not records:
+        return []
+    result, _latest_date, _total, _cnt_no_latest, _cnt_filter = analyze_stocks(records)
+    return [{'ts_code': r['ts_code'], 'stock_name': r.get('stock_name') or ''}
+            for r in result]
+
+
 # ---------- 主流程 ----------
 
 def main():

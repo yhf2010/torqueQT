@@ -53,7 +53,7 @@
 
   /* 策略手风琴 */
   .strategy-list { display: flex; flex-direction: column; gap: 10px; }
-  /* 条件选股 / 以股选股 并排分栏（每列最小 300px，容器够宽即两列，窄屏自动堆叠） */
+  /* 条件选股 / 相似选股 并排分栏（每列最小 300px，容器够宽即两列，窄屏自动堆叠） */
   .cat-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
                  gap: 20px; align-items: start; }
   .cat-column { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -178,7 +178,7 @@
     <a href="/strategy">选股策略</a>
     <a href="/backtest">策略选股与分析</a>
     <a href="/market-overview">大盘指标概览</a>
-    <a href="/industry-heat">行业热度</a>
+    <a href="/industry-heat">行业热点</a>
     <a href="/my_stocks">我的股票池</a>
     <a href="/monitor">股票监控</a>
     <a href="/analyzer">智能分析</a>
@@ -202,7 +202,7 @@
     <a href="/strategy/summary">高胜率短线选股策略总结</a>
   </div>
 
-  <!-- 一、选股策略：条件选股 / 以股选股 分栏 -->
+  <!-- 一、选股策略：条件选股 / 相似选股 分栏 -->
   <section id="strategies">
     <p class="section-sub">共 <span id="strategyCount">…</span> 个策略（<span id="catCount">…</span>），点击任意策略可展开查看全部选股条件</p>
 
@@ -220,7 +220,7 @@
       <label for="strategyType">策略类型</label>
       <select id="strategyType">
         <option value="条件选股">条件选股</option>
-        <option value="以股选股">以股选股</option>
+        <option value="以股选股">相似选股</option>
       </select>
     </div>
 
@@ -277,14 +277,14 @@ function esc(s) {
 }
 
 let _cats = {};        // {category: [strategy, ...]}
-let _catNames = [];    // ['条件选股', '以股选股', ...]
+let _catNames = [];    // ['条件选股', '相似选股', ...]
 
 // 单个策略手风琴卡片
 function renderStrategyItem(s) {
   const isFindSimilar = s.file.startsWith('find_similar_');
   const findLink = isFindSimilar
       ? `<a class="summary-link" href="/find_similar?script=${encodeURIComponent(s.file)}"
-          onclick="event.stopPropagation()">以股选股 →</a>`
+          onclick="event.stopPropagation()">相似选股 →</a>`
       : '';
   return `
     <details class="strategy">
@@ -301,7 +301,7 @@ function renderStrategyItem(s) {
     </details>`;
 }
 
-// 条件选股 / 以股选股 并排分栏（每个分类一列，不再卡片切换）
+// 条件选股 / 相似选股 并排分栏（每个分类一列，不再卡片切换）
 function renderStrategyColumns() {
   const box = document.getElementById('strategyColumns');
   if (!_catNames.length) {
@@ -430,7 +430,7 @@ function loadMyStrategies() {
     list.forEach(s => {
       const cls = s.type === '以股选股' ? 't-fs' : 't-cond';
       html += '<tr class="data-row" data-filename="' + esc(s.filename) + '">'
-        + '<td><span class="t-tag ' + cls + '">' + esc(s.type) + '</span></td>'
+        + '<td><span class="t-tag ' + cls + '">' + esc(s.type === '以股选股' ? '相似选股' : s.type) + '</span></td>'
         + '<td class="ms-name">' + esc(s.name) + '</td>'
         + '<td class="ms-date">' + fmtDate(s.date) + '</td>'
         + '<td class="ms-ops">'

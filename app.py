@@ -3667,7 +3667,7 @@ def _load_strategies_meta():
         for p in find_paths:
             m = _parse_strategy_file(p)
             if m:
-                m['category'] = '以股选股'
+                m['category'] = '相似选股'
                 metas.append(m)
         _strategy_meta_cache.clear()
         _strategy_meta_cache['sig'] = sig
@@ -3722,7 +3722,7 @@ def api_strategies():
                     for s in (r['strategy'] or '').split(',') if s.strip()})
     category = request.args.get('category', '').strip()
     if category:
-        cat_label = '以股选股' if category == 'find_similar' else '条件选股'
+        cat_label = '相似选股' if category == 'find_similar' else '条件选股'
         allowed = {m['strategy'] for m in _load_strategies_meta()
                    if m.get('category') == cat_label and m.get('strategy')}
         names = [n for n in names if n in allowed]
@@ -4523,7 +4523,7 @@ def api_results():
     cat_names = []
     # 按分类过滤策略名
     if category:
-        cat_label = '以股选股' if category == 'find_similar' else '条件选股'
+        cat_label = '相似选股' if category == 'find_similar' else '条件选股'
         cat_names = [m['strategy'] for m in _load_strategies_meta()
                      if m.get('category') == cat_label and m.get('strategy')]
         if cat_names:
@@ -4588,7 +4588,7 @@ def api_results_latest_date():
     sql = "SELECT MAX(selected_date) AS d FROM strategy_selected_stock_daily_t WHERE 1=1"
     params = []
     if category:
-        cat_label = '以股选股' if category == 'find_similar' else '条件选股'
+        cat_label = '相似选股' if category == 'find_similar' else '条件选股'
         cat_names = [m['strategy'] for m in _load_strategies_meta()
                      if m.get('category') == cat_label and m.get('strategy')]
         if cat_names:

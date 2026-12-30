@@ -610,6 +610,48 @@ def ma30_deviation_ok(df) -> bool:
     return abs(closes[-1] - ma30) / ma30 < MA30_DEVIATION_MAX
 
 
+def _kline_from_slice(group: pd.DataFrame) -> pd.DataFrame:
+    """回测切片（按 ts_code 分组，trade_date 升序）→ 与 scan_from_db 相同的 K 线 DataFrame。
+
+    前复权价 = 原价 × qfq_adj_factor，成交量用 vol（不做复权）；
+    与实盘一致只取最近 MAX_KLINES 根。
+    """
+    g = group.tail(MAX_KLINES)
+    qfq = pd.to_numeric(g["qfq_adj_factor"], errors="coerce").fillna(1.0)
+    df = pd.DataFrame({"date": pd.to_datetime(g["trade_date"].astype(str))})
+    for col in ("open", "high", "low", "close"):
+        df[col] = pd.to_numeric(g[col], errors="coerce") * qfq.to_numpy()
+    df["volume"] = pd.to_numeric(g["vol"], errors="coerce")
+    return df.dropna().reset_index(drop=True)
+
+
+def analyze_for_backtest(df: pd.DataFrame, target_date=None) -> list:
+    """回测扫描入口：对行情切片逐只做波浪识别，返回入选股票（ts_code/stock_name）。
+
+    入选口径与 run_db_scan 一致：phase ∈ SELECT_PHASES（WAVE2_OBSERVE /
+    WAVE2_END_SIGNAL / WAVE3_EARLY）+ 最近 3 日 MA5 斜率 > 0 + 贴近 MA30（<10%）。
+    scan_from_db 的候选池过滤（市值/成交额/ST）属于实盘取池口径，这里不重复。
+    """
+    if df is None or len(df) == 0:
+        return []
+    picks = []
+    for ts_code, group in df.groupby("ts_code", sort=False):
+        g = group.sort_values("trade_date")
+        name = str(g["stock_name"].iloc[-1] or "") if "stock_name" in g.columns else ""
+        if len(g) < MIN_KLINES:
+            continue
+        kline = _kline_from_slice(g)
+        if len(kline) < MIN_KLINES:
+            continue
+        r = analyze(kline, name=name or ts_code)
+        if r["phase"] not in SELECT_PHASES:
+            continue
+        if not ma5_slope_positive(kline) or not ma30_deviation_ok(kline):
+            continue
+        picks.append({"ts_code": ts_code, "stock_name": name})
+    return picks
+
+
 def run_db_scan(args):
     """数据库扫描主流程：全市场扫描 → 波浪分析 → 结果入库。"""
     frames, target_date = scan_from_db(

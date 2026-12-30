@@ -11,8 +11,8 @@
   - 资金按 N 个槽位轮动：每个信号日投入 总资金/N，当日多只信号等权分配。
 
 数据来源：选股记录来自 strategy_selected_stock_daily_t（selected=1），
-  行情来自 stock_daily_t（优先）+ stock_data_train/stock_data_train_*.csv（补齐），
-  基准与交易日历来自 stock_data_train/index_data_train_*.csv（默认沪深300）。
+  行情来自 stock_daily_t（优先）+ stock_history_data/stock_data_train_*.csv（补齐），
+  基准与交易日历来自 stock_history_data/index_data_train_*.csv（默认沪深300）。
 
 用法：
   python backtest_portfolio_equity.py                        # 默认持有 5 日、全策略

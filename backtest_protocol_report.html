@@ -71,7 +71,7 @@ footer{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);color:v
 
 <header>
   <h1>量化策略回测方案</h1>
-  <div class="sub">A 股日频选股策略 · 事件驱动 + 等权组合 · 面向本系统（strategy_selected_stock_daily_t / stock_data_train / stock_daily_t）</div>
+  <div class="sub">A 股日频选股策略 · 事件驱动 + 等权组合 · 面向本系统（strategy_selected_stock_daily_t / stock_history_data / stock_daily_t）</div>
   <div class="tagline">
     <span class="tag">T+1 开盘成交</span>
     <span class="tag">Walk-Forward 样本外</span>
@@ -188,7 +188,7 @@ footer{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);color:v
     <tr><td class="num">3</td><td>涨跌幅越界</td><td>主板 |pct_chg| ≤ 10.5%、双创 ≤ 20.5%（含新股首日例外）</td></tr>
     <tr><td class="num">4</td><td>重复记录</td><td>(ts_code, trade_date) 唯一</td></tr>
     <tr><td class="num">5</td><td>成交量/额缺失</td><td>成交量为 0 的交易日应与停牌日一一对应</td></tr>
-    <tr><td class="num">6</td><td>跨源一致性</td><td>DB 与 stock_data_train CSV 重叠区间，收盘价差异 &lt; 0.1%</td></tr>
+    <tr><td class="num">6</td><td>跨源一致性</td><td>DB 与 stock_history_data CSV 重叠区间，收盘价差异 &lt; 0.1%</td></tr>
     <tr><td class="num">7</td><td>复权因子覆盖</td><td>区间内每只有分红送转的股票都有 adj_factor</td></tr>
     <tr><td class="num">8</td><td>股票池时点正确</td><td>抽样 50 只退市股，回测区间内应出现在候选池</td></tr>
   </tbody>
@@ -418,8 +418,8 @@ footer{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);color:v
   <tbody>
     <tr><td><code>backtest_portfolio_equity.py</code></td><td>T+1 开盘成交、涨停跳过、槽位轮动、单只上限、日频净值、基准对照、HTML 报告</td><td>样本短、无复权、无容量、无样本外、无归因</td></tr>
     <tr><td><code>backtest_scanner.py</code></td><td>策略历史重放（截取 &le; D 的数据切片调 analyze）</td><td>只读 stock_daily_t（1 年），需接 CSV 历史源</td></tr>
-    <tr><td><code>module_stock_price_source.py</code></td><td>DB 优先 + stock_data_train CSV 兜底</td><td>未提供复权价接口</td></tr>
-    <tr><td><code>stock_data_train/</code></td><td>2016 年以来 132 个月个股 + 指数日线</td><td>未作为回测主数据源</td></tr>
+    <tr><td><code>module_stock_price_source.py</code></td><td>DB 优先 + stock_history_data CSV 兜底</td><td>未提供复权价接口</td></tr>
+    <tr><td><code>stock_history_data/</code></td><td>2016 年以来 132 个月个股 + 指数日线</td><td>未作为回测主数据源</td></tr>
     <tr><td><code>backtest_backend.py</code></td><td>页面实时回测（已改 T+1 开盘口径）</td><td>指标是「最大涨幅」而非可实现收益</td></tr>
   </tbody>
 </table>

@@ -7,7 +7,7 @@
 核心功能：
   1. 读取 strategy_selected_stock_daily_t 表中最近 22 个交易日的选股记录。
   2. 读取行情收盘价：stock_daily_t（数据表）优先，数据库缺失的日期用
-     stock_data_train/stock_data_train_{yyyyMM}.csv（2016 年以来全历史日线）补齐。
+     stock_history_data/stock_data_train_{yyyyMM}.csv（2016 年以来全历史日线）补齐。
   3. 以 strategy_selected_stock_daily_t 的 selected_date 为基准日期（T日），计算
      T 日后 10 个交易日（T+1~T+10）内和后 20 个交易日（T+1~T+20）内的
      最大涨幅和最大跌幅，回填 6 个回测指标：
@@ -171,12 +171,12 @@ def main():
             records = fetch_records_by_dates(cursor, dates)
             print(f"📊 共 {len(records)} 条记录")
 
-            # 行情数据源：stock_daily_t 优先，缺失日期用 stock_data_train 历史 CSV 补齐
+            # 行情数据源：stock_daily_t 优先，缺失日期用 stock_history_data 历史 CSV 补齐
             cache = TrainCsvCache()
             if cache.available:
                 print(f"🗂️ 行情数据源: stock_daily_t（优先）+ {TRAIN_DIR}（补齐）")
             else:
-                print("🗂️ 行情数据源: 仅 stock_daily_t（未找到 stock_data_train 目录）")
+                print("🗂️ 行情数据源: 仅 stock_daily_t（未找到 stock_history_data 目录）")
 
             # 同期指数涨幅 T+1~T+10（与个股无关，按选股日批量计算一次；不满T+10不在map中）
             index_inc_map = fetch_index_inc_map(cursor, dates)
