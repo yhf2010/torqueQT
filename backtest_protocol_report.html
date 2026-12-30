@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>量化策略回测方案（A股日频选股策略）</title>
+<style>
+:root{
+  --ink:#0f172a; --ink2:#475569; --ink3:#94a3b8;
+  --bg:#f6f8fb; --card:#ffffff; --line:#e2e8f0;
+  --blue:#2563eb; --blue-l:#eff6ff;
+  --red:#dc2626; --green:#16a34a; --amber:#f59e0b;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:14px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:34px 22px 90px}
+header{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:26px}
+h1{font-size:26px;margin:0 0 6px;letter-spacing:-.3px}
+.sub{color:var(--ink2);font-size:13px}
+.tagline{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
+.tag{background:var(--blue-l);color:var(--blue);border:1px solid #bfdbfe;
+  border-radius:999px;padding:2px 10px;font-size:12px}
+h2{font-size:18px;margin:38px 0 12px;padding-left:10px;border-left:4px solid var(--blue)}
+h3{font-size:15px;margin:22px 0 8px;color:var(--ink)}
+p{margin:8px 0}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:4px 0}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);
+  border-radius:10px;overflow:hidden;font-size:13px;margin:12px 0}
+th,td{padding:8px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:#f1f5f9;color:var(--ink2);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:none}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:12px 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kpi .k{font-size:12px;color:var(--ink2)}
+.kpi .v{font-size:20px;font-weight:650;margin-top:2px;line-height:1.3}
+.kpi .n{font-size:12px;color:var(--ink3);margin-top:2px}
+.note{border-left:4px solid var(--amber);background:#fffbeb;border-radius:8px;padding:10px 14px;margin:12px 0;color:#78350f}
+.warn{border-left:4px solid var(--red);background:#fef2f2;border-radius:8px;padding:10px 14px;margin:12px 0;color:#7f1d1d}
+.ok{border-left:4px solid var(--green);background:#f0fdf4;border-radius:8px;padding:10px 14px;margin:12px 0;color:#14532d}
+code{background:#f1f5f9;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:12.5px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0f172a;color:#e2e8f0;border-radius:10px;padding:14px 16px;overflow:auto;font-size:12.5px;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;line-height:1.65}
+pre .c{color:#94a3b8}
+.toc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 18px;margin:18px 0 6px}
+.toc ol{columns:2;column-gap:36px;margin:6px 0;padding-left:20px}
+.toc a{color:var(--blue);text-decoration:none}
+.toc a:hover{text-decoration:underline}
+.pill{display:inline-block;border-radius:5px;padding:0 7px;font-size:11.5px;font-weight:600;line-height:19px}
+.p0{background:#fef2f2;color:#b91c1c}
+.p1{background:#fffbeb;color:#b45309}
+.p2{background:#eff6ff;color:#1d4ed8}
+.p3{background:#f0fdf4;color:#15803d}
+.muted{color:var(--ink2)}
+hr{border:none;border-top:1px dashed var(--line);margin:26px 0}
+footer{margin-top:44px;padding-top:14px;border-top:1px solid var(--line);color:var(--ink3);font-size:12px}
+@media (max-width:760px){
+  .grid2,.grid3{grid-template-columns:1fr}
+  .toc ol{columns:1}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>量化策略回测方案</h1>
+  <div class="sub">A 股日频选股策略 · 事件驱动 + 等权组合 · 面向本系统（strategy_selected_stock_daily_t / stock_data_train / stock_daily_t）</div>
+  <div class="tagline">
+    <span class="tag">T+1 开盘成交</span>
+    <span class="tag">Walk-Forward 样本外</span>
+    <span class="tag">扣费扣滑点</span>
+    <span class="tag">可成交性约束</span>
+    <span class="tag">统计显著性检验</span>
+    <span class="tag">收益归因</span>
+    <span class="tag">容量估算</span>
+  </div>
+</header>
+
+<div class="toc">
+  <strong>目录</strong>
+  <ol>
+    <li><a href="#s0">现状诊断与核心结论</a></li>
+    <li><a href="#s1">回测目标与假设</a></li>
+    <li><a href="#s2">数据层规范</a></li>
+    <li><a href="#s3">撮合与成交口径</a></li>
+    <li><a href="#s4">组合构建与资金管理</a></li>
+    <li><a href="#s5">样本设计与统计有效性</a></li>
+    <li><a href="#s6">指标体系与验收阈值</a></li>
+    <li><a href="#s7">归因与诊断</a></li>
+    <li><a href="#s8">稳健性与压力测试</a></li>
+    <li><a href="#s9">常见陷阱清单</a></li>
+    <li><a href="#s10">本系统落地路线</a></li>
+    <li><a href="#s11">报告交付模板</a></li>
+    <li><a href="#s12">附录：公式与参数</a></li>
+  </ol>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s0">0. 现状诊断与核心结论</h2>
+
+<p>先给结论：<strong>当前回测在「成交口径」上已经做对了，但在「样本量」和「统计有效性」上还不足以支撑任何实盘决策。</strong></p>
+
+<div class="grid3">
+  <div class="kpi"><div class="k">回测样本长度</div><div class="v">33 个交易日</div><div class="n">策略表 20261113 起，库内行情 1 年</div></div>
+  <div class="kpi"><div class="k">有效交易笔数</div><div class="v">363 笔</div><div class="n">hold=5，独立信号日仅 32 个</div></div>
+  <div class="kpi"><div class="k">样本外验证</div><div class="v">缺失</div><div class="n">全部样本同时用于观察与结论</div></div>
+</div>
+
+<table>
+  <thead><tr><th>维度</th><th>行业标准做法</th><th>本系统现状</th><th>差距</th></tr></thead>
+  <tbody>
+    <tr><td>成交时点</td><td>信号 T 收盘 → T+1 开盘成交</td><td>已实现（backtest_portfolio_equity.py）</td><td class="p3 pill">达标</td></tr>
+    <tr><td>不可成交处理</td><td>一字涨停不买、停牌顺延</td><td>涨停 ≥9.5% 跳过、停牌顺延</td><td class="p3 pill">达标</td></tr>
+    <tr><td>费用</td><td>佣金 + 印花税 + 过户费 + 滑点</td><td>买 12.5bp / 卖 17.5bp，含 10bp 滑点</td><td class="p3 pill">达标</td></tr>
+    <tr><td>日频净值</td><td>mark-to-market 全量重估</td><td>已实现，含回撤/波动/夏普</td><td class="p3 pill">达标</td></tr>
+    <tr><td>样本长度</td><td>≥ 5 年、≥ 500 笔独立交易</td><td>33 日 / 32 个信号日</td><td class="p0 pill">严重不足</td></tr>
+    <tr><td>样本外</td><td>训练 / 验证 / 测试三段隔离</td><td>无</td><td class="p0 pill">缺失</td></tr>
+    <tr><td>复权处理</td><td>信号用前复权，成交用不复权</td><td>未显式区分</td><td class="p1 pill">待补</td></tr>
+    <tr><td>容量约束</td><td>单日买入 ≤ 当日成交额 5%</td><td>无参与率上限</td><td class="p1 pill">待补</td></tr>
+    <tr><td>显著性检验</td><td>bootstrap / 随机化 / DSR</td><td>无</td><td class="p1 pill">待补</td></tr>
+    <tr><td>收益归因</td><td>Beta / 行业 / 风格 / Alpha 分解</td><td>无</td><td class="p2 pill">待补</td></tr>
+  </tbody>
+</table>
+
+<div class="warn">
+<strong>一句话风险提示：</strong>33 个交易日、32 个独立信号日，即使夏普做到 1.5，在统计上也完全可能来自随机噪声（等价于抛硬币抛出 20 次正面）。任何基于这段样本的「策略有效」结论都不可信。本方案的第一优先级不是调策略，而是<strong>把样本扩到 5 年以上</strong>。
+</div>
+
+<!-- ============================================================ -->
+<h2 id="s1">1. 回测目标与假设</h2>
+
+<h3>1.1 把策略假设写成可检验命题</h3>
+<p>回测不是在「证明策略能赚钱」，而是在<strong>检验一个具体假设是否被数据拒绝</strong>。每个策略上线前必须先写出下表的四要素，否则不进入回测流程。</p>
+
+<table>
+  <thead><tr><th>要素</th><th>含义</th><th>示例（底部反弹选股）</th></tr></thead>
+  <tbody>
+    <tr><td>信号定义</td><td>可完全机械化的判定条件</td><td>回撤 ≥ 30% + 缩量 + 站上 5 日线</td></tr>
+    <tr><td>经济逻辑</td><td>为什么会有人持续犯错（alpha 来源）</td><td>超跌后抛压衰竭，短线资金博弈反弹</td></tr>
+    <tr><td>预期收益来源</td><td>赚的是 beta 还是 alpha</td><td>行业 beta + 短期反转因子 alpha</td></tr>
+    <tr><td>失效条件</td><td>什么情况下假设不成立</td><td>市场进入单边下跌，反弹窗口 < 3 日</td></tr>
+  </tbody>
+</table>
+
+<h3>1.2 市场与交易制度假设（A 股必须显式建模）</h3>
+<ul>
+  <li><strong>T+1 交收</strong>：当日买入不可当日卖出 → 持有期最短 1 个交易日，回测引擎必须禁止同日买卖。</li>
+  <li><strong>涨跌停</strong>：主板 ±10%、创业板/科创板 ±20%、ST ±5%。开盘即封板（一字板）视为<strong>不可买入</strong>，不能用开盘价成交。</li>
+  <li><strong>最小交易单位</strong>：100 股整数倍 → 小额资金会因取整产生显著偏差，建议本金 ≥ 100 万。</li>
+  <li><strong>停牌</strong>：买入日停牌顺延至下一有价日；卖出日停牌顺延；连续停牌超过 N 日按最后价估值并单独标注。</li>
+  <li><strong>退市</strong>：持有期内退市的标的必须按退市整理期价格强制平仓，不能从样本中静默删除。</li>
+  <li><strong>ST 变更</strong>：选股当日为 ST 的标的应剔除（除非策略专门做 ST）。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s2">2. 数据层规范</h2>
+
+<h3>2.1 复权：最容易出错的一环</h3>
+<table>
+  <thead><tr><th>用途</th><th>价格口径</th><th>原因</th></tr></thead>
+  <tbody>
+    <tr><td>技术指标计算（均线、突破、形态）</td><td><strong>前复权</strong></td><td>消除除权跳空，否则「120 日新高」会被分红除权误触发</td></tr>
+    <tr><td>实际成交金额核算</td><td><strong>不复权</strong></td><td>真实买卖按当日真实价格，用复权价会算错资金和手续费</td></tr>
+    <tr><td>收益计算</td><td>后复权 或 前复权 + 分红再投资</td><td>两者等价，但必须全样本统一，不可混用</td></tr>
+  </tbody>
+</table>
+<div class="note">本系统已备 <code>stock_daily_adj_factor_t</code>（adj_factor 回填脚本），但 <code>backtest_portfolio_equity.py</code> 目前直接用原始收盘价。若回测区间跨越分红除权日，单笔收益会被低估 2~5 个百分点。P1 阶段必须统一。</div>
+
+<h3>2.2 幸存者偏差</h3>
+<p>用「今天还在交易的股票池」回溯历史，会系统性剔除退市股，收益被高估。<strong>必须使用「当日真实在市股票池」</strong>：按 <code>list_date ≤ T ≤ delist_date</code> 过滤，而不是用当前 <code>stock_basic</code> 全表。</p>
+
+<h3>2.3 财务数据的 Point-in-Time</h3>
+<p>若策略用到财务指标（ROE、营收增速），必须用<strong>公告日</strong>而非报告期对齐，否则会把 4 月才公布的年报数据用在 1 月的选股上（前视偏差）。本系统 <code>income_t</code> 等表若无 <code>ann_date</code> 字段，相关策略不可用于回测。</p>
+
+<h3>2.4 数据质检清单（每次回测前必跑）</h3>
+<table>
+  <thead><tr><th>#</th><th>检查项</th><th>通过标准</th></tr></thead>
+  <tbody>
+    <tr><td class="num">1</td><td>交易日历完整性</td><td>区间内交易日数量与上证指数日历一致，无缺口</td></tr>
+    <tr><td class="num">2</td><td>价格异常</td><td>open/high/low/close &gt; 0，且 low ≤ open,close ≤ high</td></tr>
+    <tr><td class="num">3</td><td>涨跌幅越界</td><td>主板 |pct_chg| ≤ 10.5%、双创 ≤ 20.5%（含新股首日例外）</td></tr>
+    <tr><td class="num">4</td><td>重复记录</td><td>(ts_code, trade_date) 唯一</td></tr>
+    <tr><td class="num">5</td><td>成交量/额缺失</td><td>成交量为 0 的交易日应与停牌日一一对应</td></tr>
+    <tr><td class="num">6</td><td>跨源一致性</td><td>DB 与 stock_data_train CSV 重叠区间，收盘价差异 &lt; 0.1%</td></tr>
+    <tr><td class="num">7</td><td>复权因子覆盖</td><td>区间内每只有分红送转的股票都有 adj_factor</td></tr>
+    <tr><td class="num">8</td><td>股票池时点正确</td><td>抽样 50 只退市股，回测区间内应出现在候选池</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="s3">3. 撮合与成交口径</h2>
+
+<h3>3.1 时间轴（严格单向，禁止前视）</h3>
+<pre><span class="c">T 日 15:00 收盘</span> → 用截至 T 日收盘的数据计算信号（最后可用价格 = close(T)）
+<span class="c">T 日 盘后</span>     → 生成目标持仓列表，冻结
+<span class="c">T+1 日 09:30</span>  → 以 open(T+1) + 滑点成交
+<span class="c">T+1..T+N 收盘</span> → 每日 mark-to-market 估值
+<span class="c">T+N 日 收盘</span>   → 以 close(T+N) - 滑点卖出（或按退出规则）</pre>
+
+<h3>3.2 不可成交情形（必须显式处理，否则收益虚高）</h3>
+<table>
+  <thead><tr><th>情形</th><th>判定</th><th>处理</th></tr></thead>
+  <tbody>
+    <tr><td>一字涨停</td><td>open = high = low 且 open ≥ pre_close × (1+涨停幅) - 0.01</td><td>不买入，当笔作废（不放宽到「次日再买」，会引入前视）</td></tr>
+    <tr><td>高开涨停</td><td>open ≥ pre_close × 1.095（现用阈值）</td><td>不买入，作废</td></tr>
+    <tr><td>停牌</td><td>当日无行情记录或 volume = 0</td><td>买入顺延至下一有价日；卖出顺延，最长容忍 10 日</td></tr>
+    <tr><td>跌停无法卖出</td><td>close ≤ pre_close × (1-跌停幅) + 0.01</td><td>卖出顺延（当前引擎未处理，会高估流动性与收益）</td></tr>
+    <tr><td>流动性不足</td><td>拟买入金额 &gt; 当日成交额 × 5%</td><td>按可成交金额缩量买入，超出部分作废</td></tr>
+  </tbody>
+</table>
+
+<h3>3.3 滑点模型（三档，按标的规模选）</h3>
+<table>
+  <thead><tr><th>模型</th><th>公式</th><th>适用</th></tr></thead>
+  <tbody>
+    <tr><td>固定 bp</td><td>slippage = 10bp</td><td>大盘股、小额资金（当前默认）</td></tr>
+    <tr><td>波动比例</td><td>slippage = 0.15 × ATR(20)/close</td><td>中小盘，波动越大滑点越大</td></tr>
+    <tr><td>冲击成本</td><td>slippage = k × sqrt(下单金额 / 日均成交额)</td><td>资金 &gt; 1000 万时必须用，k 取 0.3~0.5</td></tr>
+  </tbody>
+</table>
+
+<h3>3.4 费用（2026 年 A 股实际口径）</h3>
+<table>
+  <thead><tr><th>项目</th><th>方向</th><th>费率</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>佣金</td><td>双边</td><td class="num">0.025%（万 2.5）</td><td>最低 5 元/笔，大资金可谈至万 1.5</td></tr>
+    <tr><td>印花税</td><td>仅卖出</td><td class="num">0.05%</td><td>2023-08-28 起减半</td></tr>
+    <tr><td>过户费</td><td>双边</td><td class="num">0.001%</td><td>沪深统一</td></tr>
+    <tr><td>滑点</td><td>双边</td><td class="num">0.10%</td><td>见 3.3，小盘股应设 0.15~0.25%</td></tr>
+    <tr><td colspan="2"><strong>合计单边</strong></td><td class="num"><strong>买 0.126% / 卖 0.176%</strong></td><td>与当前引擎 12.5bp / 17.5bp 基本吻合</td></tr>
+  </tbody>
+</table>
+<div class="ok">费用模型已达标，无需改动。唯一建议：对小市值标的（&lt; 50 亿）把滑点提到 0.20%，并在压力测试中做「成本翻倍」敏感性分析。</div>
+
+<!-- ============================================================ -->
+<h2 id="s4">4. 组合构建与资金管理</h2>
+
+<h3>4.1 权重方案</h3>
+<table>
+  <thead><tr><th>方案</th><th>权重公式</th><th>优点</th><th>缺点</th></tr></thead>
+  <tbody>
+    <tr><td>等权（当前）</td><td>w = 1/n</td><td>简单、无参数、对小盘股友好</td><td>波动大的票贡献过大</td></tr>
+    <tr><td>波动率倒数</td><td>w ∝ 1/σ<sub>20d</sub></td><td>组合波动更平稳，夏普通常更高</td><td>会向低波股集中，可能偏离策略本意</td></tr>
+    <tr><td>信号强度加权</td><td>w ∝ score</td><td>让高质量信号占更大仓位</td><td>score 尺度难统一，易过拟合</td></tr>
+    <tr><td>风险平价</td><td>w ∝ 1/(σ·√ρ)</td><td>风险贡献均衡</td><td>需要协方差估计，33 日样本无法支撑</td></tr>
+  </tbody>
+</table>
+<p><strong>建议</strong>：主口径保持等权；把「波动率倒数」作为稳健性对照，两者结论方向一致才认可策略。</p>
+
+<h3>4.2 约束（防止单一信号日主导结果）</h3>
+<ul>
+  <li><strong>单只上限</strong>：≤ 总资金 10%（已实现 <code>--max-weight</code>）。</li>
+  <li><strong>单日投入上限</strong>：≤ 总资金 / N（N = 持有期），已实现槽位轮动。</li>
+  <li><strong>行业上限</strong>：单一中信一级行业 ≤ 30%，避免「伪分散」。</li>
+  <li><strong>持仓数上限</strong>：单日信号 &gt; 20 只时，按 score 取前 20，或等权下注但总额不变。</li>
+  <li><strong>同标的不重复</strong>：已在持仓中的股票不再买入（已实现）。</li>
+</ul>
+
+<h3>4.3 退出规则</h3>
+<table>
+  <thead><tr><th>规则</th><th>参数</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td>时间退出（主）</td><td>持有满 N 个交易日收盘卖</td><td>与信号衰减窗口匹配，N 由事件研究 CAR 曲线决定</td></tr>
+    <tr><td>止损</td><td>回撤 &gt; 8%</td><td>截断尾部风险；会降低胜率但提升盈亏比</td></tr>
+    <tr><td>止盈</td><td>浮盈 &gt; 20%</td><td>可选；对均值回归型策略通常有害，需回测验证</td></tr>
+    <tr><td>信号消失</td><td>策略条件不再满足</td><td>适用于趋势型策略，需逐日重算成本高</td></tr>
+  </tbody>
+</table>
+<div class="note"><strong>N 怎么定？</strong>不要拍脑袋选 5 日。做法是画 <strong>事件研究 CAR 曲线</strong>：以信号日 T 为 0，统计 T+1 至 T+20 每个交易日的平均累计超额收益及其 t 值。曲线由升转平（t 值跌破 2）的那一天，就是策略 alpha 的衰减终点，取它作为 N 的上界。当前 hold=3/-2.28%、hold=5/+0.51%、hold=10/+3.72% 的差异，本质上就是在样本内挑参数，必须用 CAR 曲线 + 样本外验证来定。</div>
+
+<!-- ============================================================ -->
+<h2 id="s5">5. 样本设计与统计有效性</h2>
+
+<h3>5.1 三段划分</h3>
+<table>
+  <thead><tr><th>区间</th><th>用途</th><th>允许的操作</th></tr></thead>
+  <tbody>
+    <tr><td>样本内（训练）</td><td>2016-01 ~ 2022-12，约 7 年</td><td>调参、选持有期、选权重方案</td></tr>
+    <tr><td>验证集</td><td>2023-01 ~ 2024-06，1.5 年</td><td>模型/参数二选一，不得反复调参</td></tr>
+    <tr><td>样本外（测试）</td><td>2024-07 ~ 2026-12，2.5 年</td><td><strong>只跑一次</strong>，跑完即冻结结论</td></tr>
+  </tbody>
+</table>
+<p>三段之间必须留 <strong>embargo（隔离带）</strong>：前后各空出 N+1 个交易日，防止持有期跨期造成信息泄漏。</p>
+
+<h3>5.2 Walk-Forward 滚动验证</h3>
+<pre><span class="c">滚动窗口：训练 3 年 → 验证 6 个月 → 前移 6 个月，重复 8~10 折</span>
+
+折 1: [2016-01, 2018-12] 训练 → [2019-01, 2019-06] 验证
+折 2: [2016-07, 2019-06] 训练 → [2019-07, 2019-12] 验证
+折 3: [2017-01, 2019-12] 训练 → [2020-01, 2020-06] 验证
+...
+评价标准：<span class="c">8 折中至少 6 折夏普 &gt; 0.5，且无单折回撤 &gt; 30%</span></pre>
+
+<h3>5.3 最小样本量要求</h3>
+<table>
+  <thead><tr><th>维度</th><th>最低要求</th><th>建议值</th></tr></thead>
+  <tbody>
+    <tr><td>回测区间</td><td>3 年</td><td>≥ 5 年（覆盖牛/熊/震荡三种状态）</td></tr>
+    <tr><td>独立信号日</td><td>60 个</td><td>≥ 250 个</td></tr>
+    <tr><td>平仓交易笔数</td><td>100 笔</td><td>≥ 300 笔</td></tr>
+    <tr><td>单年交易笔数</td><td>≥ 10 笔</td><td>≥ 30 笔（否则年度结论无意义）</td></tr>
+  </tbody>
+</table>
+
+<h3>5.4 多重检验校正</h3>
+<p>如果试了 20 组参数、只报告最好的那组，夏普会被系统性高估。校正方式：</p>
+<ul>
+  <li><strong>Deflated Sharpe Ratio (DSR)</strong>：按测试次数 M、收益偏度、峰度调整夏普阈值，要求 DSR &gt; 0 才认为「真实优于随机」。</li>
+  <li><strong>报告全部参数结果</strong>，不只报最优；画出「参数 → 夏普」热力图，看是否为孤岛。</li>
+  <li>参数最优点应落在<strong>平原</strong>而非<strong>尖峰</strong>：相邻参数组夏普差异 &lt; 20% 才算稳健。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s6">6. 指标体系与验收阈值</h2>
+
+<table>
+  <thead><tr><th>类别</th><th>指标</th><th>计算口径</th><th class="num">验收阈值（样本外）</th></tr></thead>
+  <tbody>
+    <tr><td rowspan="3">收益</td><td>年化收益率</td><td>(1+总收益)^(250/天数)-1</td><td class="num">≥ 基准 + 5%</td></tr>
+    <tr><td>累计超额收益</td><td>策略净值 / 基准净值 - 1</td><td class="num">&gt; 0</td></tr>
+    <tr><td>信息比率 IR</td><td>超额收益均值 / 超额收益标准差 × √250</td><td class="num">≥ 0.5</td></tr>
+    <tr><td rowspan="4">风险</td><td>最大回撤</td><td>min(净值/历史峰值 - 1)</td><td class="num">≤ 25%</td></tr>
+    <tr><td>回撤持续期</td><td>从峰值到收复峰值的最长交易日</td><td class="num">≤ 120 日</td></tr>
+    <tr><td>Calmar</td><td>年化收益 / |最大回撤|</td><td class="num">≥ 0.5</td></tr>
+    <tr><td>年化波动</td><td>日收益标准差 × √250</td><td class="num">≤ 30%</td></tr>
+    <tr><td rowspan="3">风险调整</td><td>夏普比率</td><td>日收益均值/标准差 × √250</td><td class="num">≥ 1.0</td></tr>
+    <tr><td>Sortino</td><td>仅用下行波动</td><td class="num">≥ 1.2</td></tr>
+    <tr><td>月度胜率</td><td>月度正收益月份占比</td><td class="num">≥ 55%</td></tr>
+    <tr><td rowspan="4">交易质量</td><td>单笔胜率</td><td>盈利笔数 / 平仓笔数</td><td class="num">≥ 40%</td></tr>
+    <tr><td>盈亏比</td><td>平均盈利 / |平均亏损|</td><td class="num">≥ 1.5</td></tr>
+    <tr><td>单笔期望</td><td>胜率×平均盈利 - 败率×|平均亏损|</td><td class="num">&gt; 0（含全部成本）</td></tr>
+    <tr><td>成本占比</td><td>总成本 / 毛收益</td><td class="num">≤ 30%</td></tr>
+    <tr><td rowspan="3">稳健性</td><td>年度收益为正年数</td><td>按自然年切分</td><td class="num">≥ 70%</td></tr>
+    <tr><td>剔除最优 10 笔后</td><td>重算年化</td><td class="num">仍 &gt; 0</td></tr>
+    <tr><td>成本翻倍后</td><td>费用×2 重算</td><td class="num">仍 &gt; 0</td></tr>
+  </tbody>
+</table>
+
+<div class="warn"><strong>当前 hold=5 的结果对照：</strong>夏普 0.28（阈值 1.0）、单笔期望 -0.94%（阈值 &gt;0）、年化 +3.90% —— 均不达标。且这是在「样本内 + 33 日 + 挑过持有期」的条件下，扣掉过拟合后实际更差。</div>
+
+<!-- ============================================================ -->
+<h2 id="s7">7. 归因与诊断</h2>
+
+<h3>7.1 收益分解</h3>
+<pre>R<sub>策略</sub> = α + β·R<sub>市场</sub> + Σγ<sub>i</sub>·R<sub>行业,i</sub> + Σδ<sub>j</sub>·F<sub>风格,j</sub> + ε
+
+<span class="c">回归：策略日收益 ~ 中证全指 + 中信一级行业哑变量 + 风格因子(市值/动量/波动/流动性)</span>
+<span class="c">判断标准：α 的 t 值 &gt; 2，且 β 在 0.3~0.8 之间（β 太高说明只是在赌 beta）</span></pre>
+
+<h3>7.2 必须回答的四个问题</h3>
+<table>
+  <thead><tr><th>问题</th><th>诊断方法</th><th>不健康的信号</th></tr></thead>
+  <tbody>
+    <tr><td>赚的是 beta 还是 alpha？</td><td>对中证全指回归求 α</td><td>α 不显著，β &gt; 0.9</td></tr>
+    <tr><td>是否集中押注单一行业？</td><td>行业暴露分布</td><td>单行业 &gt; 40%</td></tr>
+    <tr><td>是否只是小市值效应？</td><td>按市值分 5 组看各组超额</td><td>超额只在最小市值组出现</td></tr>
+    <tr><td>alpha 集中在哪些交易？</td><td>按收益贡献排序，剔除前 5% 后重算</td><td>剔除后策略失效 → 靠少数幸运笔</td></tr>
+  </tbody>
+</table>
+
+<h3>7.3 事件研究（本系统最该先做的一项）</h3>
+<p>把每个策略的「信号日 → 未来 20 日累计超额收益」画成曲线，可以得到：</p>
+<ul>
+  <li><strong>alpha 存在性</strong>：CAR 是否显著偏离 0（带置信区间）。</li>
+  <li><strong>alpha 衰减速度</strong>：决定最优持有期 N。</li>
+  <li><strong>入场时点合理性</strong>：T+1 开盘相对 T 日收盘的跳空是否已经吃掉大部分收益（若 T+1 开盘 CAR 已为负，说明信号在次日开盘就被market price in，应放弃该策略）。</li>
+  <li><strong>策略间相关性</strong>：多个策略 CAR 形状相同 → 本质是同一个策略，组合无分散价值。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="s8">8. 稳健性与压力测试</h2>
+<table>
+  <thead><tr><th>测试</th><th>做法</th><th>通过标准</th></tr></thead>
+  <tbody>
+    <tr><td>参数敏感性</td><td>持有期 3/5/10/15/20、单只上限 5%/10%/20%、滑点 5/10/20bp</td><td>最优参数邻域内夏普波动 &lt; 30%</td></tr>
+    <tr><td>成本压力</td><td>费用 ×2、×3</td><td>×2 后仍正收益</td></tr>
+    <tr><td>信号随机化</td><td>把信号日随机平移 1~20 天，重复 1000 次</td><td>真实策略收益 &gt; 随机分布 95 分位</td></tr>
+    <tr><td>Bootstrap</td><td>对有放回重抽交易笔数 10000 次</td><td>年化收益 5% 分位 &gt; 0</td></tr>
+    <tr><td>剔除极端值</td><td>删掉收益最高 5% 与最低 5% 的交易</td><td>年化仍 &gt; 0</td></tr>
+    <tr><td>子区间稳定</td><td>按牛/熊/震荡三种市场状态各跑一遍</td><td>三种状态都不出现 &gt; 20% 回撤</td></tr>
+    <tr><td>容量估算</td><td>按参与率 5% 反推可容纳资金</td><td>容量 ≥ 目标资金 × 1.5</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="s9">9. 常见陷阱清单</h2>
+<table>
+  <thead><tr><th>#</th><th>陷阱</th><th>后果</th><th>本系统状态</th></tr></thead>
+  <tbody>
+    <tr><td class="num">1</td><td>用当日收盘价成交（前视）</td><td>收益虚高 1~3%/年</td><td class="p3 pill">已规避</td></tr>
+    <tr><td class="num">2</td><td>一字涨停按开盘价买入</td><td>凭空获得涨停收益</td><td class="p3 pill">已规避</td></tr>
+    <tr><td class="num">3</td><td>忽略停牌，直接跳过</td><td>高估流动性</td><td class="p3 pill">已规避</td></tr>
+    <tr><td class="num">4</td><td>回测用当前股票池</td><td>幸存者偏差，+2~5%/年</td><td class="p1 pill">待核查</td></tr>
+    <tr><td class="num">5</td><td>复权混用</td><td>除权日收益跳变</td><td class="p1 pill">待补</td></tr>
+    <tr><td class="num">6</td><td>样本过短</td><td>无法区分 alpha 与噪声</td><td class="p0 pill">严重</td></tr>
+    <tr><td class="num">7</td><td>参数过拟合</td><td>样本外立刻失效</td><td class="p0 pill">严重</td></tr>
+    <tr><td class="num">8</td><td>忽略跌停卖不出</td><td>高估收益、低估回撤</td><td class="p1 pill">待补</td></tr>
+    <tr><td class="num">9</td><td>忽略流动性冲击</td><td>大资金实盘滑点远超回测</td><td class="p1 pill">待补</td></tr>
+    <tr><td class="num">10</td><td>只报最优参数</td><td>夏普高估</td><td class="p1 pill">待补</td></tr>
+    <tr><td class="num">11</td><td>用未来数据做行业分类</td><td>行业标签漂移造成前视</td><td class="p2 pill">待核查</td></tr>
+    <tr><td class="num">12</td><td>期末未平仓直接按成本价计入</td><td>掩盖浮亏</td><td class="p3 pill">已按市价估值</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="s10">10. 本系统落地路线</h2>
+
+<h3>10.1 现有可复用资产</h3>
+<table>
+  <thead><tr><th>文件</th><th>已有能力</th><th>缺口</th></tr></thead>
+  <tbody>
+    <tr><td><code>backtest_portfolio_equity.py</code></td><td>T+1 开盘成交、涨停跳过、槽位轮动、单只上限、日频净值、基准对照、HTML 报告</td><td>样本短、无复权、无容量、无样本外、无归因</td></tr>
+    <tr><td><code>backtest_scanner.py</code></td><td>策略历史重放（截取 &le; D 的数据切片调 analyze）</td><td>只读 stock_daily_t（1 年），需接 CSV 历史源</td></tr>
+    <tr><td><code>module_stock_price_source.py</code></td><td>DB 优先 + stock_data_train CSV 兜底</td><td>未提供复权价接口</td></tr>
+    <tr><td><code>stock_data_train/</code></td><td>2016 年以来 132 个月个股 + 指数日线</td><td>未作为回测主数据源</td></tr>
+    <tr><td><code>backtest_backend.py</code></td><td>页面实时回测（已改 T+1 开盘口径）</td><td>指标是「最大涨幅」而非可实现收益</td></tr>
+  </tbody>
+</table>
+
+<h3>10.2 分阶段任务</h3>
+
+<h3><span class="p0 pill">P0</span> 打通历史样本（先决条件）</h3>
+<ol>
+  <li>给 <code>backtest_scanner.py</code> 的 <code>_load_full_data</code> 增加 CSV 数据源（复用 <code>module_stock_price_source</code>），使重放可回溯至 2016 年。</li>
+  <li>用 <code>scan_strategy</code> 对 10 个策略重放 2016-01 ~ 2026-12，生成历史选股记录（预计每策略 200~800 条）。</li>
+  <li>做数据质检：随机 200 只股票 × 100 个交易日，DB 与 CSV 收盘价差异 &lt; 0.1%。</li>
+  <li><strong>验收</strong>：任取一个交易日，重放结果与当日实盘选股记录一致率 ≥ 95%。</li>
+</ol>
+
+<h3><span class="p1 pill">P1</span> 引擎口径补全</h3>
+<ol>
+  <li>接入复权因子：信号计算用前复权，成交金额用不复权。</li>
+  <li>补「跌停无法卖出」顺延；补参与率上限（当日成交额 5%）。</li>
+  <li>股票池改为时点正确（list_date / delist_date 过滤 + 退市强制平仓）。</li>
+  <li>止损/止盈作为可选开关，默认关闭。</li>
+  <li><strong>验收</strong>：同一策略在新旧引擎上跑 2026 年，收益差异可逐笔解释。</li>
+</ol>
+
+<h3><span class="p2 pill">P2</span> 样本内 / 外验证</h3>
+<ol>
+  <li>按 5.1 三段划分跑全量回测，产出「样本内 / 验证 / 样本外」三列指标表。</li>
+  <li>Walk-Forward 8 折滚动，输出各折夏普柱状图。</li>
+  <li>参数热力图（持有期 × 单只上限 × 滑点），标注平原/孤岛。</li>
+  <li><strong>验收</strong>：样本外夏普 ≥ 1.0 且 ≥ 6 折为正，才进入生产候选。</li>
+</ol>
+
+<h3><span class="p2 pill">P3</span> 统计检验与归因</h3>
+<ol>
+  <li>事件研究 CAR 曲线（T+1 ~ T+20），带 95% 置信带，用来定 N。</li>
+  <li>因子回归求 α/t 值；行业暴露、市值分组的超额分布。</li>
+  <li>Bootstrap + 信号随机化 + DSR 三重检验。</li>
+  <li>策略相关性矩阵，剔除同质策略。</li>
+  <li><strong>验收</strong>：α 的 t 值 &gt; 2，随机化检验进入 95 分位以上。</li>
+</ol>
+
+<h3><span class="p3 pill">P4</span> 生产化与监控</h3>
+<ol>
+  <li>每日自动跑（接 <code>run_daily_stock_tasks.py</code>），落库净值曲线。</li>
+  <li>失效预警：滚动 60 日夏普 &lt; 0 或连续 20 日跑输基准 → 告警。</li>
+  <li>实盘 vs 回测偏离监控：滑点实测值回灌模型，偏差 &gt; 50% 触发复核。</li>
+</ol>
+
+<h3>10.3 优先级建议</h3>
+<div class="note">如果只做一件事，做 <strong>P0</strong>。没有 5 年历史样本，「验证策略」这件事在数学上不成立，后面所有工作都是在噪声上雕花。P0 完成后，再花一轮把 <strong>事件研究 CAR 曲线</strong>（P3 第 1 项）补上——它成本最低、信息量最大，能一次性回答「策略有没有 alpha」「该持有多久」「多个策略是否重复」三个问题。</div>
+
+<!-- ============================================================ -->
+<h2 id="s11">11. 报告交付模板</h2>
+<pre>一、结论摘要
+   样本外年化 / 夏普 / 最大回撤 / 是否通过验收（红黄绿灯）
+
+二、策略逻辑与假设
+   信号定义、经济逻辑、预期 alpha 来源、失效条件
+
+三、回测设置（必须完整披露）
+   区间、股票池、成交时点、复权口径、费用与滑点、权重方案、约束
+
+四、样本内外三列对比
+   样本内 | 验证 | 样本外   —— 收益/风险/交易质量全套指标
+
+五、净值曲线与回撤图
+   策略 vs 基准 vs 超额净值
+
+六、事件研究 CAR 曲线
+   T+1 ~ T+20 累计超额收益 + 置信带
+
+七、参数敏感性热力图
+   平原 or 孤岛
+
+八、归因
+   α/β/行业/风格分解，市值分组超额
+
+九、稳健性测试结果表
+   成本翻倍、剔除极端、随机化、bootstrap 分位
+
+十、局限与风险提示
+   样本长度、市场状态覆盖、模型假设、容量上限</pre>
+
+<!-- ============================================================ -->
+<h2 id="s12">12. 附录：公式与参数</h2>
+
+<h3>12.1 核心公式</h3>
+<pre>年化收益    CAGR = (1 + R<sub>total</sub>)<sup>250 / N</sup> - 1
+年化波动    σ<sub>ann</sub> = std(R<sub>daily</sub>) × √250
+夏普        Sharpe = mean(R<sub>daily</sub>) / std(R<sub>daily</sub>) × √250
+最大回撤    MDD = min<sub>t</sub>( NAV<sub>t</sub> / max<sub>s≤t</sub>NAV<sub>s</sub> - 1 )
+Calmar      Calmar = CAGR / |MDD|
+信息比率    IR = mean(R<sub>p</sub> - R<sub>b</sub>) / std(R<sub>p</sub> - R<sub>b</sub>) × √250
+单笔期望    E = p·avg<sub>win</sub> - (1-p)·|avg<sub>loss</sub>|
+盈亏比      PF = avg<sub>win</sub> / |avg<sub>loss</sub>|
+Deflated SR DSR = Φ( (SR - SR<sub>0</sub>)·√(T-1) / √(1 - γ<sub>3</sub>·SR + (γ<sub>4</sub>-1)/4·SR²) )
+             其中 SR<sub>0</sub> = √(2·ln M) 近似（M = 测试参数组数）</pre>
+
+<h3>12.2 推荐参数默认值</h3>
+<table>
+  <thead><tr><th>参数</th><th>建议值</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>初始资金</td><td>100 万</td><td>低于此值取整误差显著</td></tr>
+    <tr><td>买入成本</td><td>12.5 bp</td><td>佣金 2.5 + 滑点 10</td></tr>
+    <tr><td>卖出成本</td><td>17.5 bp</td><td>佣金 2.5 + 印花 5 + 滑点 10</td></tr>
+    <tr><td>小盘股滑点加码</td><td>+10 bp</td><td>市值 &lt; 50 亿</td></tr>
+    <tr><td>单只上限</td><td>10%</td><td>防集中度</td></tr>
+    <tr><td>行业上限</td><td>30%</td><td>中信一级</td></tr>
+    <tr><td>参与率上限</td><td>5%</td><td>占当日成交额</td></tr>
+    <tr><td>涨停判定</td><td>开盘涨幅 ≥ 9.5%</td><td>主板；双创用 19.5%</td></tr>
+    <tr><td>基准</td><td>沪深300</td><td>中小盘策略应加中证1000 双基准</td></tr>
+    <tr><td>年化天数</td><td>250</td><td>全报告统一</td></tr>
+  </tbody>
+</table>
+
+<footer>
+  本方案为通用量化回测方法论在本系统的落地版本。所有阈值（夏普 1.0、回撤 25%、胜率 40% 等）为行业常用起点，实际应以策略类型与资金属性调整后固化到验收标准中。
+</footer>
+
+</div>
+</body>
+</html>

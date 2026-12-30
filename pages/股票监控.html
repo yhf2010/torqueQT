@@ -29,12 +29,14 @@
                   white-space: nowrap; color: rgba(255,255,255,.88); font-size: 14px; text-decoration: none; }
   .navbar nav a:hover { background: #1558b0; color: #fff; }
   .navbar nav a.active { background: #1558b0; color: #fff; font-weight: 600; }
-  .page-tabs { display: flex; gap: 0; margin: 16px 0 0; border-bottom: 2px solid #e0e0e0; }
-  .page-tabs button { padding: 10px 24px; background: none; border: none; font-size: 15px; color: #666;
-                      border-bottom: 3px solid transparent; margin-bottom: -2px; cursor: pointer;
-                      transition: all .2s; font-family: inherit; }
-  .page-tabs button:hover { color: #1a1a1a; }
-  .page-tabs button.active { color: #1a73e8; border-bottom-color: #1a73e8; font-weight: 600; }
+  /* 子页面切换：与「行业热度」页一致的胶囊按钮 */
+  .page-tabs { display: flex; gap: 8px; margin: 16px 0 14px; }
+  .page-tabs button { padding: 7px 20px; border: 1px solid #cbd5e1; background: #fff;
+                      border-radius: 18px; font-size: 14px; color: #475569;
+                      cursor: pointer; transition: all .2s; font-family: inherit; }
+  .page-tabs button:hover { border-color: #1a73e8; color: #1a73e8; }
+  .page-tabs button.active { background: #1a73e8; border-color: #1a73e8; color: #fff;
+                             font-weight: 600; }
   .card-panel { display: none; }
   .card-panel.active { display: block; }
   .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: #fff;

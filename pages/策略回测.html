@@ -169,15 +169,15 @@
 </header>
 
 <div class="page-tabs">
-  <a href="/backtest">策略选股结果</a>
+  <a href="/backtest">策略选股</a>
   <a href="/backtest?view=fs">以股选股</a>
-  <a href="/strategy_analysis">策略结果分析</a>
+  <a href="/strategy_analysis">选股结果分析</a>
   <a href="/backtest_analysis" class="active">策略回测</a>
 </div>
 
 <div class="sub-tabs">
-  <a href="javascript:void(0)" class="active" data-pane="paneAnalysis" onclick="switchSubTab('paneAnalysis')">策略回测分析</a>
-  <a href="javascript:void(0)" data-pane="paneHistory" onclick="switchSubTab('paneHistory')">历史回测任务</a>
+  <a href="javascript:void(0)" class="active" data-pane="paneAnalysis" onclick="switchSubTab('paneAnalysis')">回测分析</a>
+  <a href="javascript:void(0)" data-pane="paneHistory" onclick="switchSubTab('paneHistory')">回测任务</a>
 </div>
 
 <!-- ===== 子页1：策略回测分析 ===== -->
@@ -216,7 +216,7 @@
     <div class="empty">
       <div class="icon">📊</div>
       <p>选定策略和日期范围后点击「开始回测」</p>
-      <p style="font-size:12px;color:#bbb;margin-top:6px">回测在后台异步执行，切换页面不会中断；完成后结果自动保存，可在历史回测任务中随时查询</p>
+      <p style="font-size:12px;color:#bbb;margin-top:6px">回测在后台异步执行，切换页面不会中断；完成后结果自动保存，可在回测任务中随时查询</p>
     </div>
   </div>
 </div>
@@ -277,31 +277,60 @@ function resetForm() {
   document.getElementById('endDate').value = '';
 }
 
-// ---- 异步回测任务：提交后后台执行，前端轮询进度；切换/刷新页面不中断任务 ----
+// ---- 异步回测任务：支持最多 3 个策略并发，前端同时轮询多个任务 ----
 let _pollTimer = null;
-let _currentTaskId = null;
+let _currentTaskId = null;      // 结果区当前聚焦的任务
 let _starting = false;
+let _activeTaskIds = [];        // 在途（执行中 + 排队）任务，逐个轮询
+let _taskSnapshots = {};        // task_id → 最近一次状态快照
+const _MAX_CONCURRENCY = 3;
+
+function isActiveTask(id) { return _activeTaskIds.indexOf(id) >= 0; }
+
+function addActiveTask(id) { if (!isActiveTask(id)) _activeTaskIds.push(id); }
+
+function removeActiveTask(id) {
+  const i = _activeTaskIds.indexOf(id);
+  if (i >= 0) _activeTaskIds.splice(i, 1);
+}
 
 function stopPolling() {
   if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
-  const btn = document.querySelector('.bar button[onclick^="runAnalysis"]');
-  if (btn) btn.disabled = false;
 }
 
-function showTaskBanner(task) {
+function renderNotice(icon, text, hint) {
+  document.getElementById('resultArea').innerHTML =
+    '<div class="empty"><div class="icon">' + icon + '</div><p>' + text + '</p>'
+    + (hint ? '<p style="font-size:12px;color:#bbb;margin-top:6px">' + hint + '</p>' : '')
+    + '</div>';
+}
+
+function stageLabel(task) {
+  if (task.stage === 'stopping') return '正在停止…';
+  if (task.stage === 'queued') {
+    return '排队中' + (task.queue_position ? '（第 ' + task.queue_position + ' 位）' : '');
+  }
+  if (task.stage === 'computing') return '计算回测指标…';
+  const p = task.progress;
+  return p && p.total ? (p.done + '/' + p.total + ' 交易日') : '扫描中…';
+}
+
+// 顶部横幅：列出全部在途任务（执行中 + 排队）
+function showTaskBanner() {
   const banner = document.getElementById('taskBanner');
-  const pct = task.progress && task.progress.total
-    ? Math.round(task.progress.done / task.progress.total * 100) : 0;
-  const dateInfo = task.progress
-    ? '（' + task.progress.done + '/' + task.progress.total + '，当前 ' + task.progress.current_date + '）'
-    : '';
-  banner.style.display = 'block';
-  banner.innerHTML =
-    '<div class="spinner"></div>'
-    + '<span>回测任务后台执行中：<b>' + task.strategy + '</b> '
-    + task.start_date + '~' + task.end_date + ' ' + dateInfo + '</span>'
-    + '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>'
-    + '<span style="color:#888">切换页面不影响任务执行</span>';
+  const items = _activeTaskIds.map(id => _taskSnapshots[id]).filter(Boolean);
+  if (!items.length) { banner.style.display = 'none'; return; }
+  let html = '<div class="spinner"></div><div style="flex:1">'
+    + '<div><b>回测任务后台执行中（' + items.length + '/' + _MAX_CONCURRENCY + '）</b></div>';
+  items.forEach(t => {
+    html += '<div style="font-size:12px;color:#2c4f86;margin-top:2px">'
+      + (t.stage === 'queued' ? '⏸ ' : '▶ ')
+      + t.strategy + ' ' + t.start_date + '~' + t.end_date
+      + ' · ' + stageLabel(t) + '</div>';
+  });
+  html += '</div><span style="color:#888;white-space:nowrap">切换页面不影响执行</span>';
+  banner.style.display = 'flex';
+  banner.innerHTML = html;
 }
 
 function hideTaskBanner() {
@@ -309,17 +338,21 @@ function hideTaskBanner() {
 }
 
 function renderRunningView(task) {
-  showTaskBanner(task);
-  document.querySelector('.bar button[onclick^="runAnalysis"]').disabled = true;
+  showTaskBanner();
   const area = document.getElementById('resultArea');
   const pct = task.progress && task.progress.total
     ? Math.round(task.progress.done / task.progress.total * 100) : 0;
+  const maxConc = (task.concurrency && task.concurrency.max) || 3;
   const stageText = task.stage === 'stopping'
     ? '正在停止任务，等待当前交易日扫描结束…'
+    : (task.stage === 'queued'
+    ? ('排队等待中（最多同时回测 ' + maxConc + ' 个策略'
+       + (task.queue_position ? '，当前第 ' + task.queue_position + ' 位' : '')
+       + '）…')
     : (task.stage === 'computing'
     ? '正在计算回测指标…'
     : ('正在按交易日扫描符合策略的股票… '
-       + (task.progress ? task.progress.done + '/' + task.progress.total : '')));
+       + (task.progress ? task.progress.done + '/' + task.progress.total : ''))));
   area.innerHTML =
     '<div class="empty"><div class="icon">⏳</div>'
     + '<div class="progress-wrap">'
@@ -414,44 +447,61 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeConfirmDialog();
 });
 
+function fetchStatus(taskId) {
+  return fetch('/api/backtest_task_status?task_id=' + encodeURIComponent(taskId))
+    .then(r => r.json())
+    .catch(() => null);
+}
+
+// 已完成/停止/失败任务的结果渲染（单任务查询与多任务轮询共用）
+function applyFinishedTask(task) {
+  if (!task || task.status === 'running') return;
+  if (task.status === 'done') {
+    renderResult(task.result || {});
+  } else if (task.status === 'stopped') {
+    renderNotice('⏹️', '任务已停止', '可在回测任务中点击「重新执行」再次发起');
+  } else {
+    renderNotice('❌', '回测失败：' + (task.error || '未知错误'));
+  }
+}
+
 function startPolling(taskId) {
-  stopPolling();
+  addActiveTask(taskId);
   _currentTaskId = taskId;
   pollTask();   // 立即查一次
-  _pollTimer = setInterval(pollTask, 2000);
+  if (!_pollTimer) _pollTimer = setInterval(pollTask, 2000);
 }
 
 function pollTask() {
-  if (!_currentTaskId) return;
-  fetch('/api/backtest_task_status?task_id=' + encodeURIComponent(_currentTaskId))
-    .then(r => r.json())
-    .then(task => {
-      if (task.error) {            // 404：服务重启，任务状态丢失
-        stopPolling();
-        hideTaskBanner();
-        document.getElementById('resultArea').innerHTML =
-          '<div class="empty"><div class="icon">ℹ️</div><p>' + task.error + '</p></div>';
-        return;
-      }
-      if (task.status === 'running') {
-        renderRunningView(task);
-        return;
-      }
-      // 任务结束
-      stopPolling();
-      hideTaskBanner();
-      loadTaskList();   // 刷新下方任务状态
-      if (task.status === 'done') {
-        renderResult(task.result || {});
-      } else if (task.status === 'stopped') {
-        document.getElementById('resultArea').innerHTML =
-          '<div class="empty"><div class="icon">⏹️</div><p>任务已停止</p>'
-          + '<p style="font-size:12px;color:#bbb;margin-top:6px">可在历史回测任务中点击「重新执行」再次发起</p></div>';
-      } else {
-        document.getElementById('resultArea').innerHTML =
-          '<div class="empty"><div class="icon">❌</div><p>回测失败：'
-          + (task.error || '未知错误') + '</p></div>';
-      }
+  if (!_activeTaskIds.length) { stopPolling(); return; }
+  const ids = _activeTaskIds.slice();
+  Promise.all(ids.map(id => fetchStatus(id).then(task => [id, task])))
+    .then(pairs => {
+      let finishedAny = false;
+      pairs.forEach(pair => {
+        const id = pair[0], task = pair[1];
+        if (!task) return;              // 网络抖动：保留上次进度，下次轮询继续
+        if (task.error) {               // 404：服务重启，任务状态丢失
+          removeActiveTask(id);
+          delete _taskSnapshots[id];
+          if (id === _currentTaskId) {
+            _currentTaskId = null;
+            renderNotice('ℹ️', task.error);
+          }
+          return;
+        }
+        _taskSnapshots[id] = task;
+        if (task.status === 'running') return;
+        removeActiveTask(id);
+        finishedAny = true;
+        // 只有聚焦任务结束才改写结果区，其余任务结束只刷新列表
+        if (id === _currentTaskId) applyFinishedTask(task);
+      });
+      if (finishedAny) loadTaskList();
+      const focus = _currentTaskId ? _taskSnapshots[_currentTaskId] : null;
+      if (focus && focus.status === 'running') renderRunningView(focus);
+      else showTaskBanner();
+      if (!_activeTaskIds.length) stopPolling();
     })
     .catch(() => { /* 网络抖动时保留当前进度视图，下次轮询继续 */ });
 }
@@ -466,10 +516,17 @@ function fillTaskForm(task) {
 
 // 页面加载后：任务列表里若有运行中的任务，自动接管轮询（刷新/切回页面进度不丢）
 function attachRunningTask() {
-  const running = (_taskList || []).find(t => t.status === 'running');
-  if (running) {
-    fillTaskForm(running);
-    startPolling(running.task_id);
+  // 可能同时有多个在途任务（含排队），全部接管轮询，聚焦第一个
+  const running = (_taskList || []).filter(t => t.status === 'running');
+  if (running.length) {
+    fillTaskForm(running[0]);
+    running.forEach(t => {
+      _taskSnapshots[t.task_id] = t;
+      addActiveTask(t.task_id);
+    });
+    _currentTaskId = running[0].task_id;
+    pollTask();
+    if (!_pollTimer) _pollTimer = setInterval(pollTask, 2000);
   }
 }
 // attachRunningTask 在底部策略下拉加载完成后统一调用，避免选项未就绪导致表单回填失败
@@ -716,7 +773,7 @@ function openTask(i) {
   } else {
     // 完成/停止/失败：拉取完整结果（完成含指标明细）并渲染
     _currentTaskId = t.task_id;
-    pollTask();
+    fetchStatus(t.task_id).then(applyFinishedTask);
   }
   renderTaskList(_taskList);   // 刷新选中高亮
 }

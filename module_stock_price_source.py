@@ -17,6 +17,7 @@
 
 import os
 
+import numpy as np
 import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -125,3 +126,87 @@ def fetch_future_closes(cursor, cache, ts_code, trade_date, need=20):
         merged.update(cache.future_closes(ts_code, trade_date, months=12))
         merged.update(db_rows)
     return [merged[d] for d in sorted(merged)]
+
+
+# ----------------------------------------------------------------------
+# 组合回测用：一次性加载「多只股票 × 区间」的开盘/收盘价面板
+# ----------------------------------------------------------------------
+def load_price_panel(cursor, codes, start_date, end_date, data_dir=None):
+    """加载指定股票在区间内的开盘/收盘价，返回 {ts_code: (dates[], opens[], closes[])}。
+
+    数据库优先、CSV 补齐（同一交易日以 stock_daily_t 为准），按日期升序。
+    """
+    data_dir = data_dir or TRAIN_DIR
+    codes = set(codes)
+    start_date, end_date = int(start_date), int(end_date)
+
+    # CSV：按区间涉及的月份逐个加载，只保留需要的股票
+    frames = []
+    y, m = start_date // 10000, start_date // 100 % 100
+    end_y, end_m = end_date // 10000, end_date // 100 % 100
+    while (y, m) <= (end_y, end_m):
+        path = os.path.join(data_dir, 'stock_data_train_%04d%02d.csv' % (y, m))
+        if os.path.isfile(path):
+            df = pd.read_csv(
+                path, encoding='utf-8-sig',
+                usecols=['股票代码', '日期', '开盘价', '收盘价'],
+                dtype={'股票代码': str, '日期': 'int64', '开盘价': float, '收盘价': float})
+            df = df[df['股票代码'].isin(codes) & (df['日期'] >= start_date)
+                    & (df['日期'] <= end_date) & (df['收盘价'] > 0)]
+            if not df.empty:
+                frames.append(df)
+        m += 1
+        if m > 12:
+            m, y = 1, y + 1
+
+    # {(code, date): (open, close)}
+    panel = {}
+    if frames:
+        all_df = pd.concat(frames, ignore_index=True)
+        for code, d, o, c in zip(all_df['股票代码'], all_df['日期'],
+                                 all_df['开盘价'], all_df['收盘价']):
+            panel[(code, int(d))] = (float(o), float(c))
+
+    # 数据库覆盖：数据库优先
+    if codes:
+        placeholders = ','.join(['%s'] * len(codes))
+        cursor.execute(
+            "SELECT ts_code, trade_date, open, close FROM stock_daily_t "
+            "WHERE trade_date BETWEEN %s AND %s AND ts_code IN (" + placeholders + ") AND close>0",
+            [start_date, end_date] + sorted(codes))
+        for r in cursor.fetchall():
+            panel[(r['ts_code'], int(r['trade_date']))] = (float(r['open']), float(r['close']))
+
+    out = {}
+    for (code, d), (o, c) in panel.items():
+        out.setdefault(code, []).append((d, o, c))
+    return {code: (np.array([x[0] for x in sorted(v)]),
+                   np.array([x[1] for x in sorted(v)]),
+                   np.array([x[2] for x in sorted(v)]))
+            for code, v in out.items()}
+
+
+def load_index_series(ts_code, start_date, end_date, data_dir=None):
+    """从 stock_data_train/index_data_train_*.csv 读取指数收盘价，返回 (dates[], closes[])。"""
+    data_dir = data_dir or TRAIN_DIR
+    start_date, end_date = int(start_date), int(end_date)
+    frames = []
+    y, m = start_date // 10000, start_date // 100 % 100
+    end_y, end_m = end_date // 10000, end_date // 100 % 100
+    while (y, m) <= (end_y, end_m):
+        path = os.path.join(data_dir, 'index_data_train_%04d%02d.csv' % (y, m))
+        if os.path.isfile(path):
+            df = pd.read_csv(path, encoding='utf-8-sig',
+                             usecols=['指数代码', '日期', '收盘价'],
+                             dtype={'指数代码': str, '日期': 'int64', '收盘价': float})
+            df = df[(df['指数代码'] == ts_code) & (df['日期'] >= start_date)
+                    & (df['日期'] <= end_date)]
+            if not df.empty:
+                frames.append(df)
+        m += 1
+        if m > 12:
+            m, y = 1, y + 1
+    if not frames:
+        return np.array([], dtype='int64'), np.array([], dtype=float)
+    all_df = pd.concat(frames, ignore_index=True).sort_values('日期')
+    return all_df['日期'].to_numpy(), all_df['收盘价'].to_numpy()

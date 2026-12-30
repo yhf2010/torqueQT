@@ -148,27 +148,22 @@
     100% { transform: translateY(0) rotate(-4deg); }
   }
 
-  /* 100 元人民币 / 100 美元纸币从天而降 */
+  /* 100 元人民币 / 100 美元纸币从天而降（用 static 下的纸币图片） */
   .money-rain { position: fixed; inset: 0; overflow: hidden; pointer-events: none;
                 z-index: 1; }
   .money-note {
     position: absolute; top: -70px;
-    border-radius: 3px; border: 1px solid rgba(255,255,255,.6);
-    font-weight: 800;
-    display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 2px 6px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.25);
+    border-radius: 3px;
+    box-shadow: 0 2px 6px rgba(0,0,0,.35);
     will-change: transform, opacity;
     animation: moneyFall linear forwards;
   }
-  /* 人民币：红色系；美元：绿色系 */
-  .money-note.cny { background: linear-gradient(135deg, #fecaca, #f87171 45%, #dc2626);
-    color: #7f1d1d; }
-  .money-note.usd { background: linear-gradient(135deg, #bbf7d0, #4ade80 45%, #16a34a);
-    color: #064e3b; }
-  .money-note::before { content: ''; position: absolute; inset: 3px;
-    border: 1px dashed rgba(255,255,255,.55); border-radius: 2px; }
-  .money-note span { display: inline-block; position: relative; z-index: 1;
+  /* 纸币图片：人民币 / 美元 */
+  .money-note span { display: block; width: 100%; height: 100%;
+    background-repeat: no-repeat; background-position: center; background-size: cover;
     animation: moneySway ease-in-out infinite alternate; }
+  .money-note.cny span { background-image: url('/static/rmb.webp'); }
+  .money-note.usd span { background-image: url('/static/dollar.jpeg'); }
   @keyframes moneyFall {
     0%   { transform: translateY(-10vh) rotate(0deg); opacity: 0; }
     6%   { opacity: 1; }
@@ -423,28 +418,23 @@ window.addEventListener('beforeunload', () => clearInterval(tickTimer));
 (function () {
   const layer = document.getElementById('moneyRain');
   if (!layer) return;
-  // 两种纸币随机混合飘落：人民币红色、美元绿色
-  const NOTES = [
-    { value: '¥100', cls: 'cny' },
-    { value: '$100', cls: 'usd' }
-  ];
+  // 两种纸币随机混合飘落：人民币图片、美元图片（见 CSS .money-note.cny / .usd）
+  const NOTES = ['cny', 'usd'];
   const MAX_ACTIVE = 36;
   let active = 0;
 
   function spawn() {
     if (active >= MAX_ACTIVE) return;
     const note = document.createElement('div');
-    const pick = NOTES[(Math.random() * NOTES.length) | 0];
-    note.className = 'money-note ' + pick.cls;
-    note.innerHTML = '<span>' + pick.value + '</span>';
+    note.className = 'money-note ' + NOTES[(Math.random() * NOTES.length) | 0];
+    note.innerHTML = '<span></span>';
 
     const size = 0.75 + Math.random() * 0.6;       // 纸币大小
     const left = Math.random() * 96;               // 水平位置 vw
     const spin = (Math.random() < 0.5 ? -1 : 1) * (180 + Math.random() * 420);
     note.style.left = left + 'vw';
-    note.style.width = (84 * size).toFixed(1) + 'px';
-    note.style.height = (44 * size).toFixed(1) + 'px';
-    note.style.fontSize = (22 * size).toFixed(1) + 'px';
+    note.style.width = (132 * size).toFixed(1) + 'px';    // 原 88px，放大 1.5 倍
+    note.style.height = (66 * size).toFixed(1) + 'px';    // 原 44px，放大 1.5 倍
     note.style.setProperty('--spin', spin.toFixed(0) + 'deg');
     note.style.animationDuration = (6 + Math.random() * 5).toFixed(2) + 's';
     note.style.animationDelay = (Math.random() * 0.8).toFixed(2) + 's';

@@ -152,6 +152,17 @@ const STRATEGY_CONFIG = {
       { key: 'threshold', label: '相似度阈值', type: 'number', step: '0.01', default: 0.75 },
     ],
   },
+  // 三维DTW量价相似选股：价格 + 相对换手率 + 换手率变化速度 三特征 DTW
+  'find_DTW_similar.py': {
+    title: '三维DTW量价相似选股',
+    params: [
+      { key: 'stock', label: '模板股票（代码/名称）', type: 'text', required: true, placeholder: '如 000001.SZ 或 平安银行' },
+      { key: 'start', label: '开始日期', type: 'date', required: true, default: '20261001' },
+      { key: 'end', label: '结束日期', type: 'date', required: true, default: '20261130' },
+      { key: 'min_similarity', label: '相似度阈值', type: 'number', step: '0.01', default: 0.65 },
+      { key: 'top', label: '展示前N只', type: 'number', default: 20 },
+    ],
+  },
 };
 
 let _currentScript = '';

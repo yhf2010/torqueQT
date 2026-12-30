@@ -35,6 +35,7 @@ Flask 回测结果查询 Web 应用 (app.py)
 
 import ast
 import glob
+import gzip
 import json
 import math
 import os
@@ -121,6 +122,30 @@ def no_cache_html(resp):
         resp.headers['Cache-Control'] = 'no-store, must-revalidate'
         resp.headers['Pragma'] = 'no-cache'
         resp.headers['Expires'] = '0'
+    return resp
+
+
+@app.after_request
+def gzip_response(resp):
+    """对较大的文本/JSON 响应做 gzip 压缩（注册在 inject_auth_script 之前，
+    因此实际执行顺序在它之后，压缩的是已注入脚本的最终 HTML）。"""
+    if (resp.status_code != 200 or resp.direct_passthrough
+            or resp.headers.get('Content-Encoding')):
+        return resp
+    if 'gzip' not in (request.headers.get('Accept-Encoding') or '').lower():
+        return resp
+    ctype = (resp.content_type or '').lower()
+    if not (ctype.startswith('text/') or ctype.startswith('application/json')
+            or ctype.startswith('application/javascript')
+            or ctype.startswith('image/svg+xml')):
+        return resp
+    data = resp.get_data()
+    if len(data) < 1024:          # 小响应压缩反而增加开销
+        return resp
+    resp.set_data(gzip.compress(data, 6))
+    resp.headers['Content-Encoding'] = 'gzip'
+    resp.headers['Content-Length'] = str(len(resp.get_data()))
+    resp.headers['Vary'] = 'Accept-Encoding'
     return resp
 
 
@@ -1681,6 +1706,12 @@ def api_manual_task_cancel():
                     'message': ('已终止进程 PID=%s' % target_pid) if killed else '进程已不存在'})
 
 
+# 数据完整性监控结果缓存：该页统计需逐表 COUNT(*)，当日数据批次跑完后基本不变，
+# 5 分钟内复用同一结果，避免每次刷新都扫全库大表。
+_DATA_MONITOR_CACHE = {}
+_DATA_MONITOR_TTL = 300
+
+
 @app.route('/api/stock_data_monitor')
 def api_stock_data_monitor():
     """功能：数据完整性监控 API：实时查询数据库返回监控数据 JSON。
@@ -1692,21 +1723,28 @@ def api_stock_data_monitor():
     可选参数：
           start_date（YYYYMMDD）：起始交易日，截止最新交易日
           end_date（YYYYMMDD）：结束交易日（需与 start_date 同时传）
-        不传日期时默认最近 10 个交易日。"""
+        不传日期时默认最近 10 个交易日。
+    备注：结果按（start_date, end_date）缓存 5 分钟。"""
     try:
         from monitor_data_update_complete import collect_data, _json_default
         start_date = (request.args.get('start_date') or '').strip()
         end_date = (request.args.get('end_date') or '').strip()
-        if start_date and end_date:
-            data = collect_data(start_date=start_date, end_date=end_date)
-        elif start_date:
-            data = collect_data(start_date=start_date)
+        now = time.time()
+        key = (start_date, end_date)
+        hit = _DATA_MONITOR_CACHE.get(key)
+        if hit and now - hit[0] < _DATA_MONITOR_TTL:
+            body = hit[1]
         else:
-            data = collect_data(days=10)
-        # batch_duration_sec 等 DECIMAL 字段经 _json_default 转为 float
-        return app.response_class(
-            json.dumps(data, ensure_ascii=False, default=_json_default),
-            mimetype='application/json')
+            if start_date and end_date:
+                data = collect_data(start_date=start_date, end_date=end_date)
+            elif start_date:
+                data = collect_data(start_date=start_date)
+            else:
+                data = collect_data(days=10)
+            # batch_duration_sec 等 DECIMAL 字段经 _json_default 转为 float
+            body = json.dumps(data, ensure_ascii=False, default=_json_default)
+            _DATA_MONITOR_CACHE[key] = (now, body)
+        return app.response_class(body, mimetype='application/json')
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -3754,21 +3792,28 @@ def api_strategy_analysis_window():
     future_dates = [r['trade_date'] for r in future_rows]
     price_end = future_dates[-1] if future_dates else max_d
 
-    # 3. 一次性取窗口起始日 ~ price_end 的全部收盘价
-    price_rows = query_db(
-        "SELECT ts_code, trade_date, close FROM stock_daily_t "
-        "WHERE trade_date>=%s AND trade_date<=%s AND close>0",
-        (min_d, price_end))
-    # {ts_code: {trade_date: close}}
-    price_map = {}
-    for r in price_rows:
-        price_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['close'])
-
-    # 4. 取窗口内全部选股记录
+    # 3. 取窗口内全部选股记录
     ph = ','.join(['%s'] * len(window_dates))
     picks = query_db(
         f"SELECT ts_code, selected_date, strategy FROM strategy_selected_stock_daily_t "
         f"WHERE selected_date IN ({ph})", window_dates)
+    if picks is None:
+        return jsonify({'error': '数据库连接失败'}), 500
+
+    # 4. 只取选股涉及的股票在窗口内的收盘价（避免全市场数万行扫描）
+    codes = sorted({p['ts_code'] for p in picks})
+    price_map = {}
+    if codes:
+        cph = ','.join(['%s'] * len(codes))
+        price_rows = query_db(
+            "SELECT ts_code, trade_date, close FROM stock_daily_t "
+            f"WHERE ts_code IN ({cph}) AND trade_date>=%s AND trade_date<=%s AND close>0",
+            codes + [min_d, price_end])
+        # {ts_code: {trade_date: close}}
+        for r in (price_rows or []):
+            price_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['close'])
+    # 每只股票的交易日期只排一次，避免在选股循环里反复排序
+    sorted_dates = {c: sorted(d) for c, d in price_map.items()}
 
     # {strategy: {'pick':总选股数, 'rsum':N日涨跌幅合计, 'gsum':x,'dsum':y,
     #             'n':可计算样本,'full':a,'partial':b}}
@@ -3779,7 +3824,7 @@ def api_strategy_analysis_window():
         px = price_map.get(code)
         future_closes = None
         if px and td in px:
-            future_closes = [px[d] for d in sorted(px) if d > td][:days]
+            future_closes = [px[d] for d in sorted_dates.get(code, ()) if d > td][:days]
         for s in (p.get('strategy') or '').split(','):
             s = s.strip()
             if not s:
@@ -4570,104 +4615,149 @@ def api_results_latest_date():
 _backtest_tasks = {}
 _backtest_tasks_lock = threading.Lock()
 _BACKTEST_TASKS_MAX = 20   # 内存中最多保留最近 20 个任务，超出清理最早的已结束任务
+# 同时执行的回测任务上限：最多 3 个策略并行，超出的任务排队等待空闲配额
+_BACKTEST_MAX_CONCURRENCY = 3
+# 回测子进程：日志目录与停止标记目录（停止标记放在临时目录，避免污染项目目录）
+BACKTEST_WORKER_LOG_DIR = os.path.join(BASE_DIR, 'backtest_logs')
+BACKTEST_STOP_DIR = os.path.join(tempfile.gettempdir(), 'myfirstqt_bt_stop')
+_backtest_slots = threading.BoundedSemaphore(_BACKTEST_MAX_CONCURRENCY)
 # task_id → threading.Event，用于通知守护线程中止扫描
 _backtest_stop_events = {}
 
 
+def _backtest_queue_position_locked(task_id):
+    """排队位次（调用方需持有 _backtest_tasks_lock）。
+
+    返回值 = 创建时间早于当前任务的在途任务数 + 1，1 表示排在最前面。
+    任务不在内存中时返回 0。
+    """
+    t = _backtest_tasks.get(task_id)
+    if not t:
+        return 0
+    key = (t.get('start') or '', task_id)
+    earlier = sum(1 for k, v in _backtest_tasks.items()
+                  if v.get('status') == 'running'
+                  and (v.get('start') or '', k) < key)
+    return earlier + 1
+
+
+def _backtest_concurrency_locked():
+    """并发配额使用情况（调用方需持有 _backtest_tasks_lock）。"""
+    running = queued = 0
+    for v in _backtest_tasks.values():
+        if v.get('status') != 'running':
+            continue
+        if v.get('stage') == 'queued':
+            queued += 1
+        else:
+            running += 1
+    return {'max': _BACKTEST_MAX_CONCURRENCY, 'running': running, 'queued': queued}
+
+
+def _acquire_backtest_slot(task_id, stop_event):
+    """等待并发配额（最多 _BACKTEST_MAX_CONCURRENCY 个任务并行）。
+
+    排队期间把任务 stage 置为 queued 并刷新 queue_position，前端据此显示排队提示。
+    返回 True 表示已获得配额；返回 False 表示等待期间任务被停止。
+    """
+    while True:
+        if _backtest_slots.acquire(timeout=0.5):
+            with _backtest_tasks_lock:
+                t = _backtest_tasks.get(task_id)
+                if t:
+                    t['stage'] = 'scanning'
+                    t['queue_position'] = 0
+            return True
+        if stop_event and stop_event.is_set():
+            return False
+        with _backtest_tasks_lock:
+            t = _backtest_tasks.get(task_id)
+            if t:
+                t['stage'] = 'queued'
+                t['queue_position'] = _backtest_queue_position_locked(task_id)
+
+
 def _run_backtest_task(task_id, account, task_name, strategy,
                        start_date, end_date, strategy_file):
-    """后台线程：扫描策略选股 → 计算回测指标 → 持久化到 strategy_backtest_result_t。
+    """后台线程：等待并发配额 → 启动独立子进程执行扫描与回测 → 回收任务状态。
 
-    任务状态/进度同步写入 backtest_task_t 任务注册表，服务重启后历史仍可查询。
-    收到停止事件（Event）时在扫描交易日间隙退出，任务标记为 stopped。
+    扫描是纯 CPU 计算的 Python 循环，跑在 Flask 进程内会与 Web 请求抢 GIL
+    （实测同一接口空闲 0.14s，回测扫描时被拖到 20s 以上），因此交给
+    subprocess 调用 backtest_worker.py；进度由子进程直接写 backtest_task_t。
+    子进程退出后本线程把内存任务移除，状态与结果统一从数据库读取。
     """
-    from backtest_backend import (run_backtest, save_backtest_result,
-                                update_backtest_task_progress,
-                                set_backtest_task_stage,
-                                finish_backtest_task)
+    from backtest_backend import (finish_backtest_task, get_backtest_task,
+                                  set_backtest_task_stage)
 
     stop_event = _backtest_stop_events.get(task_id)
-
-    def _progress_cb(done, total, current_date):
-        with _backtest_tasks_lock:
-            t = _backtest_tasks.get(task_id)
-            if t:
-                t['stage'] = 'scanning'
-                t['progress'] = {'done': done, 'total': total,
-                                 'current_date': current_date}
-        update_backtest_task_progress(task_id, done, total, current_date, 'scanning')
-        # 返回 True 通知扫描器中止
-        return bool(stop_event and stop_event.is_set())
-
-    started_dt = datetime.now()
+    slot_acquired = False
+    log_fp = None
+    proc = None
+    stop_file = os.path.join(BACKTEST_STOP_DIR, task_id + '.stop')
     try:
-        # 1. 扫描策略选股记录（直接扫 stock_daily_t，不依赖 strategy_selected_stock_daily_t）
-        from backtest_scanner import scan_strategy
-        scan_result = scan_strategy(strategy, start_date, end_date,
-                                   progress_cb=_progress_cb)
-        if isinstance(scan_result, dict) and scan_result.get('cancelled'):
+        # 0. 并发配额：最多 3 个任务同时执行，其余排队等待
+        if not _acquire_backtest_slot(task_id, stop_event):
             raise _TaskStopped()
-        if isinstance(scan_result, dict) and scan_result.get('error'):
-            raise RuntimeError(scan_result['error'])
+        slot_acquired = True
 
-        # 扫描结束后、开始计算前也响应停止
-        if stop_event and stop_event.is_set():
-            raise _TaskStopped()
+        os.makedirs(BACKTEST_STOP_DIR, exist_ok=True)
+        os.makedirs(BACKTEST_WORKER_LOG_DIR, exist_ok=True)
+        try:
+            if os.path.exists(stop_file):
+                os.remove(stop_file)
+        except OSError:
+            pass
 
-        # 2. 计算回测指标
+        # 1~3 步（扫描 / 计算 / 落库）全部在子进程内完成
+        cmd = [sys.executable, os.path.join(BASE_DIR, 'backtest_worker.py'),
+               '--task-id', task_id,
+               '--strategy', strategy,
+               '--start', start_date,
+               '--end', end_date,
+               '--parent-pid', str(os.getpid()),
+               '--stop-file', stop_file]
+        if strategy_file:
+            cmd += ['--strategy-file', strategy_file]
+        log_path = os.path.join(BACKTEST_WORKER_LOG_DIR, task_id + '.log')
+        log_fp = open(log_path, 'a', encoding='utf-8')
+        proc = subprocess.Popen(cmd, cwd=BASE_DIR, stdin=subprocess.DEVNULL,
+                                stdout=log_fp, stderr=subprocess.STDOUT)
         with _backtest_tasks_lock:
             t = _backtest_tasks.get(task_id)
             if t:
-                t['stage'] = 'computing'
-        set_backtest_task_stage(task_id, 'computing')
-        result = run_backtest(strategy, start_date, end_date, records=scan_result)
-        if result.get('error'):
-            raise RuntimeError(result['error'])
+                t.update(stage='scanning', pid=proc.pid, log=log_path)
+        set_backtest_task_stage(task_id, 'scanning')
 
-        # 3. 有明细数据时持久化到 strategy_backtest_result_t
-        saved = False
-        save_error = ''
-        if result.get('detail'):
-            save_info = save_backtest_result(result, strategy_file)
-            saved = save_info.get('ok', False)
-            if not saved:
-                save_error = save_info.get('error', '')
-        result['strategy_file'] = strategy_file
-        result['saved'] = saved
-        if save_error:
-            result['save_error'] = save_error
-
-        ended_dt = datetime.now()
-        with _backtest_tasks_lock:
-            t = _backtest_tasks.get(task_id)
-            if t:
-                t.update(status='done', stage='done',
-                         end=ended_dt.strftime('%Y-%m-%d %H:%M:%S'),
-                         duration=round((ended_dt - started_dt).total_seconds(), 1),
-                         result=result)
-        finish_backtest_task(task_id, 'done', saved=saved)
+        rc = proc.wait()
+        # 子进程未写入终态（被 kill / 崩溃）时补失败状态，避免前端一直轮询
+        row = get_backtest_task(task_id) or {}
+        if row.get('status') == 'running':
+            finish_backtest_task(task_id, 'failed',
+                                 error='回测进程异常退出（退出码 %s），详见日志 %s'
+                                       % (rc, log_path))
     except _TaskStopped:
-        ended_dt = datetime.now()
-        with _backtest_tasks_lock:
-            t = _backtest_tasks.get(task_id)
-            if t:
-                t.update(status='stopped', stage='stopped',
-                         end=ended_dt.strftime('%Y-%m-%d %H:%M:%S'),
-                         duration=round((ended_dt - started_dt).total_seconds(), 1),
-                         error='任务已停止')
         finish_backtest_task(task_id, 'stopped', error='任务已停止')
     except Exception as e:
-        ended_dt = datetime.now()
-        with _backtest_tasks_lock:
-            t = _backtest_tasks.get(task_id)
-            if t:
-                t.update(status='failed', stage='failed',
-                         end=ended_dt.strftime('%Y-%m-%d %H:%M:%S'),
-                         duration=round((ended_dt - started_dt).total_seconds(), 1),
-                         error=str(e))
         finish_backtest_task(task_id, 'failed', error=str(e))
     finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()   # 兜底：线程异常退出时不留孤儿进程
+            except OSError:
+                pass
+        try:
+            if os.path.exists(stop_file):
+                os.remove(stop_file)
+        except OSError:
+            pass
+        if log_fp:
+            log_fp.close()
+        if slot_acquired:
+            _backtest_slots.release()
         _backtest_stop_events.pop(task_id, None)
+        # 子进程已结束：移除内存任务，后续状态/结果统一从数据库读
+        with _backtest_tasks_lock:
+            _backtest_tasks.pop(task_id, None)
 
 
 class _TaskStopped(Exception):
@@ -4679,7 +4769,7 @@ def _backtest_task_public(t, include_result=False):
     """任务状态对外视图（去掉内部字段，明细结果按需携带）。"""
     if not t:
         return None
-    view = {k: v for k, v in t.items() if k != 'result'}
+    view = {k: v for k, v in t.items() if k not in ('result', 'pid', 'log')}
     if include_result and t.get('result'):
         view['result'] = t['result']
     return view
@@ -4740,6 +4830,7 @@ def api_backtest_analysis():
             'end_date': end_date,
             'strategy_file': strategy_file,
             'progress': None,
+            'queue_position': None,
             'start': started.strftime('%Y-%m-%d %H:%M:%S'),
             'end': None,
             'duration': None,
@@ -4756,6 +4847,12 @@ def api_backtest_analysis():
                 _backtest_tasks.pop(tid, None)
                 _backtest_stop_events.pop(tid, None)
 
+        # 并发配额已满时新任务进入排队，返回排队位次供前端提示
+        in_flight = sum(1 for x in _backtest_tasks.values()
+                        if x.get('status') == 'running')
+        queued = in_flight > _BACKTEST_MAX_CONCURRENCY
+        ahead = max(0, in_flight - _BACKTEST_MAX_CONCURRENCY)
+
     # 任务注册落库（失败不阻断内存中的执行，仅记录提示）
     from backtest_backend import create_backtest_task
     create_backtest_task(task_id, account, task_name, strategy,
@@ -4765,7 +4862,14 @@ def api_backtest_analysis():
                      args=(task_id, account, task_name, strategy,
                            start_date, end_date, strategy_file),
                      daemon=True).start()
-    return jsonify({'ok': True, 'task_id': task_id}), 202
+    resp = {'ok': True, 'task_id': task_id,
+            'max_concurrency': _BACKTEST_MAX_CONCURRENCY}
+    if queued:
+        resp['queued'] = True
+        resp['ahead'] = ahead
+        resp['message'] = (f'已有 {_BACKTEST_MAX_CONCURRENCY} 个回测任务在并行执行，'
+                           f'本任务排队等待（前面还有 {ahead} 个）')
+    return jsonify(resp), 202
 
 
 @app.route('/api/backtest_task_status')
@@ -4785,7 +4889,28 @@ def api_backtest_task_status():
     with _backtest_tasks_lock:
         t = _backtest_tasks.get(task_id)
         if t:
-            return jsonify(_backtest_task_public(t, include_result=True))
+            view = _backtest_task_public(t, include_result=True)
+            view['concurrency'] = _backtest_concurrency_locked()
+            sub_pid = t.get('pid')
+        else:
+            view = None
+            sub_pid = None
+
+    # 子进程执行中：进度/阶段以数据库为准（子进程直接写 backtest_task_t）
+    if view is not None and sub_pid:
+        from backtest_backend import get_backtest_task
+        row = get_backtest_task(task_id)
+        if row:
+            view['status'] = row.get('status') or view.get('status')
+            view['stage'] = row.get('stage') or view.get('stage')
+            view['queue_position'] = 0
+            if row.get('progress'):
+                view['progress'] = row['progress']
+            if row.get('error'):
+                view['error'] = row['error']
+        return jsonify(view)
+    if view is not None:
+        return jsonify(view)
 
     # 进程内无任务 → 查数据库注册表
     from backtest_backend import get_backtest_task, load_saved_backtest_result
@@ -4840,6 +4965,15 @@ def api_backtest_task_stop():
             if ev:
                 ev.set()
             t['stage'] = 'stopping'
+            # 子进程执行中：写停止标记文件，子进程在交易日间隙检查后自行退出
+            try:
+                os.makedirs(BACKTEST_STOP_DIR, exist_ok=True)
+                with open(os.path.join(BACKTEST_STOP_DIR, task_id + '.stop'), 'w'):
+                    pass
+            except OSError:
+                pass
+            from backtest_backend import set_backtest_task_stage
+            set_backtest_task_stage(task_id, 'stopping')
             return jsonify({'ok': True, 'status': 'stopping'})
 
     # 进程内无任务（服务重启过）→ 校验账号归属后直接标记数据库
@@ -5773,22 +5907,22 @@ STRATEGY_DESC_DIR = os.path.join(BASE_DIR, 'pages', 'strategy_description')
 
 @app.route('/strategy/new')
 def page_strategy_new():
-    """功能：新建策略页面：输入策略名称+描述并提交。
+    """功能：新建策略兼容入口：已合并进选股策略父页面，重定向到页内锚点。
 
     方法：GET
     参数：无
-    返回：HTML 页面 pages/新建策略.html"""
-    return send_from_directory(PAGE_DIR, '新建策略.html')
+    返回：302 重定向到 /strategy#new-strategy"""
+    return redirect('/strategy#new-strategy')
 
 
 @app.route('/strategy/my')
 def page_strategy_my():
-    """功能：我的策略页面：展示当前账号提交的策略列表，支持查看与编辑回填。
+    """功能：我的策略兼容入口：已合并进选股策略父页面，重定向到页内锚点。
 
     方法：GET
     参数：无
-    返回：HTML 页面 pages/我的策略.html"""
-    return send_from_directory(PAGE_DIR, '我的策略.html')
+    返回：302 重定向到 /strategy#my-strategy"""
+    return redirect('/strategy#my-strategy')
 
 
 @app.route('/strategy/summary')
@@ -6059,6 +6193,145 @@ def api_industry_heat_limit_up_down():
         close_connection(conn)
 
 
+# 连板回看交易日数：最长统计到 12 连板，多留几日缓冲
+LIMIT_UP_STREAK_LOOKBACK = 20
+
+
+def _limit_up_board(ts_code):
+    """按代码前缀返回板块名与涨停阈值；北交所等不参与连板统计时返回 (None, None)。"""
+    if ts_code.endswith('.SH') and ts_code.startswith('68'):
+        return '科创板', 0.19
+    if ts_code.endswith('.SZ') and ts_code.startswith('30'):
+        return '创业板', 0.19
+    if ts_code.endswith('.SH') and ts_code.startswith('60'):
+        return '上证主板', 0.09
+    if ts_code.endswith('.SZ') and ts_code.startswith('00'):
+        return '深证主板', 0.09
+    return None, None
+
+
+@app.route('/api/industry_heat_limit_up_streak')
+def api_industry_heat_limit_up_streak():
+    """功能：行业热度页「连板」二级页面：统计截至最新交易日的连续涨停（连板）股票。
+
+    方法：GET
+    参数：无
+    返回：JSON {trade_date, max_streak, counts, rows, total, error}
+
+    判定口径：连板 = 连续若干交易日「当日涨幅 > 该板块涨停阈值」，
+    主板（60/00）> 9%，创业板（30）与科创板（68）> 19%（与「当日涨/跌停」卡片一致），
+    北交所不参与；涨幅按 stock_daily_t 的 close / pre_close - 1 计算。
+    连板期间任一交易日停牌（无行情）或涨幅未过阈值即中断；
+    仅返回 streak >= 2 的股票，streak 为截至最新交易日的连续涨停天数。"""
+    conn = get_mysql_connection()
+    if not conn:
+        return jsonify({'error': '数据库连接失败'}), 500
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT DISTINCT trade_date FROM stock_daily_t "
+                        "ORDER BY trade_date DESC LIMIT %s", (LIMIT_UP_STREAK_LOOKBACK,))
+            dates = [r['trade_date'] for r in cur.fetchall()]
+            if not dates:
+                return jsonify({'trade_date': '', 'max_streak': 0, 'counts': {},
+                                'rows': [], 'total': 0, 'error': '暂无行情数据'})
+            trade_date = dates[0]
+            # 第一步：只筛出最新交易日的涨停候选股（按板块阈值），避免把全市场窗口行情拉回 Python
+            cur.execute(
+                "SELECT ts_code, close, pre_close FROM stock_daily_t "
+                "WHERE trade_date = %s AND close > 0 AND pre_close > 0",
+                (trade_date,))
+            cand = []
+            for r in cur.fetchall():
+                board, threshold = _limit_up_board(r['ts_code'])
+                if not board:
+                    continue
+                if float(r['close']) / float(r['pre_close']) - 1 > threshold:
+                    cand.append(r['ts_code'])
+
+            # 第二步：仅取候选股在回看窗口内的行情，按股票聚合成 {代码: {日期: 涨幅}}
+            series = {}
+            closes = {}
+            if cand:
+                ph = ','.join(['%s'] * len(cand))
+                cur.execute(
+                    f"SELECT ts_code, trade_date, close, pre_close FROM stock_daily_t "
+                    f"WHERE ts_code IN ({ph}) AND trade_date >= %s "
+                    f"AND close > 0 AND pre_close > 0",
+                    cand + [dates[-1]])
+                for r in cur.fetchall():
+                    code = r['ts_code']
+                    series.setdefault(code, {})[r['trade_date']] = \
+                        float(r['close']) / float(r['pre_close']) - 1
+                    closes.setdefault(code, {})[r['trade_date']] = float(r['close'])
+
+            # 从最新交易日往前数连续涨停天数
+            streaks = {}
+            for code, by_date in series.items():
+                board, threshold = _limit_up_board(code)
+                if not board or trade_date not in by_date:
+                    continue
+                n = 0
+                for d in dates:
+                    pct = by_date.get(d)
+                    if pct is None or pct <= threshold:
+                        break
+                    n += 1
+                if n >= 2:
+                    streaks[code] = n
+            if not streaks:
+                return jsonify({'trade_date': trade_date, 'max_streak': 0,
+                                'counts': {'2': 0, '3': 0, 'ge4': 0},
+                                'rows': [], 'total': 0})
+
+            codes = list(streaks.keys())
+            placeholders = ','.join(['%s'] * len(codes))
+            cur.execute(
+                "SELECT ts_code, stock_name, industry FROM stock_info_t "
+                f"WHERE ts_code IN ({placeholders})", codes)
+            info = {r['ts_code']: r for r in cur.fetchall()}
+            cur.execute(
+                "SELECT ts_code, total_mv FROM stock_daily_basic_info_t "
+                f"WHERE trade_date = %s AND ts_code IN ({placeholders})",
+                [trade_date] + codes)
+            mv = {r['ts_code']: r['total_mv'] for r in cur.fetchall()}
+
+        rows = []
+        for code, n in streaks.items():
+            board, _ = _limit_up_board(code)
+            latest = series[code][trade_date]
+            meta = info.get(code) or {}
+            start_date = dates[n - 1]   # 连板首日（dates 为倒序）
+            rows.append({
+                'ts_code': code,
+                'stock_name': meta.get('stock_name') or '',
+                'industry': meta.get('industry') or '',
+                'board_name': board,
+                'streak': n,
+                'start_date': start_date,
+                'end_date': trade_date,
+                'close': round(closes[code][trade_date], 2),
+                'pct_chg': round(latest * 100, 2),
+                # stock_daily_basic_info_t.total_mv 单位为万元，页面展示亿元
+                'total_mv': (round(float(mv[code]) / 10000, 2)
+                             if mv.get(code) is not None else None),
+            })
+        # 连板数降序，同连板数按最新涨幅降序
+        rows.sort(key=lambda r: (-r['streak'], -r['pct_chg']))
+        counts = {'2': sum(1 for r in rows if r['streak'] == 2),
+                  '3': sum(1 for r in rows if r['streak'] == 3),
+                  'ge4': sum(1 for r in rows if r['streak'] >= 4)}
+        return jsonify({'trade_date': trade_date,
+                        'max_streak': max(streaks.values()),
+                        'counts': counts, 'rows': rows, 'total': len(rows)})
+    finally:
+        close_connection(conn)
+
+
+# 3 日强势行业结果缓存：行情日更，60 秒内复用同一结果，避免每次刷新都扫 3 日全市场行情
+_STRONG3D_CACHE = {'ts': 0.0, 'data': None}
+_STRONG3D_TTL = 60
+
+
 @app.route('/api/industry_heat_strong3d')
 def api_industry_heat_strong3d():
     """功能：最近 3 个交易日各行业「收盘价>MA5」股票家数占比排名，3 日排名序号相加取总排名前 5。
@@ -6073,7 +6346,12 @@ def api_industry_heat_strong3d():
           - 按行业×日聚合「站稳家数/有ma5且有行情家数」占比。
           - 每天按占比从高到低排名（1 起始，同分按板块名次序），3 日排名序号相加 = 总排名（越小越强）。
           - 取总排名最小的前 5 个行业（仅统计行业板块.csv 白名单内行业）。
-          - 需最近 3 个交易日数据，不足则返回空。"""
+          - 需最近 3 个交易日数据，不足则返回空。
+    备注：结果缓存 60 秒。"""
+    now = time.time()
+    if _STRONG3D_CACHE['data'] is not None and now - _STRONG3D_CACHE['ts'] < _STRONG3D_TTL:
+        return jsonify(_STRONG3D_CACHE['data'])
+
     from module_mysql_connection import get_mysql_connection, close_connection
     from collections import defaultdict
 
@@ -6100,44 +6378,40 @@ def api_industry_heat_strong3d():
             return jsonify(base)
 
         judge_dates = recent
-        with conn.cursor() as cur:
-            ph = ','.join(['%s'] * len(recent))
-            cur.execute(f"SELECT ts_code, trade_date, close, ma5 FROM stock_daily_t "
-                        f"WHERE trade_date IN ({ph})", recent)
-            quotes = cur.fetchall()
-
-        # 直接用 stock_daily_t.ma5 字段判定 close > ma5（ma5 为空则跳过该股票当日）
-        above = defaultdict(dict)   # ts_code -> {date: bool}
-        for q in quotes:
-            if q['close'] is not None and q['ma5'] is not None:
-                above[q['ts_code']][q['trade_date']] = float(q['close']) > float(q['ma5'])
-
-        # 行业映射（仅白名单）
+        # 行业映射（仅白名单）；与行情表 JOIN 后直接在 SQL 侧按行业×日聚合，
+        # 避免把全市场 3 日行情拉回 Python 逐行统计。
         wl = _load_industry_whitelist()
         with conn.cursor() as cur:
+            ph = ','.join(['%s'] * len(recent))
+            params = list(recent)
+            wl_sql = ''
             if wl is not None:
                 p = ','.join(['%s'] * len(wl))
-                cur.execute(f"SELECT ts_code, board_name FROM stock_dfcf_industry_t "
-                            f"WHERE board_name IN ({p})", list(wl))
-            else:
-                cur.execute("SELECT ts_code, board_name FROM stock_dfcf_industry_t")
-            mapping = cur.fetchall()
+                wl_sql = f" AND i.board_name IN ({p})"
+                params += list(wl)
+            cur.execute(
+                f"SELECT i.board_name AS board_name, d.trade_date AS trade_date, "
+                f"       COUNT(*) AS total, SUM(d.close > d.ma5) AS above "
+                f"FROM stock_daily_t d "
+                f"JOIN stock_dfcf_industry_t i "
+                f"  ON i.ts_code = d.ts_code COLLATE utf8mb4_unicode_ci "
+                f"WHERE d.trade_date IN ({ph}) "
+                f"  AND d.close IS NOT NULL AND d.ma5 IS NOT NULL"
+                f"{wl_sql} "
+                f"GROUP BY i.board_name, d.trade_date",
+                params)
 
-        # 按行业×日聚合
-        stats = defaultdict(lambda: {d: {'total': 0, 'above': 0} for d in judge_dates})
-        for m in mapping:
-            code = m['ts_code']
-            if code not in above:
-                continue
-            board = m['board_name']
-            # 标签类板块（资金面标签/机构重仓/基金重仓）不参与行业排名
-            if board in HEAT_EXCLUDED_BOARDS:
-                continue
-            for d in judge_dates:
-                if d in above[code]:
-                    stats[board][d]['total'] += 1
-                    if above[code][d]:
-                        stats[board][d]['above'] += 1
+            # 按行业×日聚合：total = 有 ma5 且有行情的家数，above = 其中收盘价>MA5 的家数
+            stats = defaultdict(lambda: {d: {'total': 0, 'above': 0} for d in judge_dates})
+            for r in cur.fetchall():
+                board = r['board_name']
+                # 标签类板块（资金面标签/机构重仓/基金重仓）不参与行业排名
+                if board in HEAT_EXCLUDED_BOARDS:
+                    continue
+                if r['trade_date'] not in judge_dates:
+                    continue
+                stats[board][r['trade_date']]['total'] += int(r['total'] or 0)
+                stats[board][r['trade_date']]['above'] += int(r['above'] or 0)
 
         # 每个行业每天占比
         ratios = {}
@@ -6173,6 +6447,8 @@ def api_industry_heat_strong3d():
         base['rows'] = top
         base['total'] = len(top)
         base['dates'] = judge_dates
+        _STRONG3D_CACHE['ts'] = time.time()
+        _STRONG3D_CACHE['data'] = base
         return jsonify(base)
     finally:
         close_connection(conn)
@@ -6530,6 +6806,20 @@ def api_find_similar_run():
                 return jsonify({'error': '缺少开始日期 start 或结束日期 end 参数'}), 400
             cmd_args.append(target)
             cmd_args.extend(['--start', start, '--end', end])
+        # find_DTW_similar.py：股票为位置参数，另接 --min-similarity
+        elif script == 'find_DTW_similar.py':
+            stock = (args_map.get('stock') or args_map.get('target')
+                     or args_map.get('code') or '').strip()
+            if not stock:
+                return jsonify({'error': '缺少模板股票名称或代码 stock 参数'}), 400
+            start = (args_map.get('start') or '').strip()
+            end = (args_map.get('end') or '').strip()
+            if not start or not end:
+                return jsonify({'error': '缺少开始日期 start 或结束日期 end 参数'}), 400
+            cmd_args.extend([stock, start, end])
+            min_similarity = args_map.get('min_similarity')
+            if min_similarity not in (None, ''):
+                cmd_args.extend(['--min-similarity', str(min_similarity)])
         else:
             # find_dtw_vol_price_similar.py 用 --code/--start/--end
             code = (args_map.get('code') or '').strip()
@@ -7189,6 +7479,16 @@ if __name__ == '__main__':
 
     from calc_user_login import init_user_table
     init_user_table()   # 建表并初始化默认账号
+
+    # 启动回收：上次进程退出时中断的回测任务在注册表里仍为 running，
+    # 统一标记为失败，避免前端一直显示「运行中」并挡住同参数任务重复提交
+    from backtest_backend import fail_orphan_backtest_tasks
+    _orphan_n, _orphan_err = fail_orphan_backtest_tasks()
+    if _orphan_err:
+        print(f'⚠️ 回测任务启动回收失败：{_orphan_err}')
+    elif _orphan_n:
+        print(f'♻️ 已回收 {_orphan_n} 个上次残留的回测任务（标记为失败）')
+
     # threaded：智能分析报告需串行调用多个数据源（数十秒），多线程避免阻塞其他页面
     app.run(host=os.environ.get('APP_HOST', '127.0.0.1'),
             port=int(os.environ.get('APP_PORT', '5000')),

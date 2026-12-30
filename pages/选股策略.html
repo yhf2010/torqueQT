@@ -53,6 +53,11 @@
 
   /* 策略手风琴 */
   .strategy-list { display: flex; flex-direction: column; gap: 10px; }
+  /* 条件选股 / 以股选股 并排分栏（每列最小 300px，容器够宽即两列，窄屏自动堆叠） */
+  .cat-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+                 gap: 20px; align-items: start; }
+  .cat-column { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .cat-column .strategy-cat { margin-top: 0; }
   .strategy-cat { font-size: 16px; font-weight: 600; color: #1a73e8; margin: 16px 0 4px;
                    padding-bottom: 4px; border-bottom: 2px solid #e8eaed; }
   details.strategy { background: #fff; border-radius: 8px;
@@ -66,16 +71,15 @@
   details.strategy[open] summary::before { transform: rotate(90deg); }
   details.strategy summary:hover { background: #f2f7ff; }
   .badge { font-size: 11px; font-weight: 400; padding: 2px 8px; border-radius: 10px;
-           background: #e8f0fe; color: #1a56c4; font-family: Menlo, Consolas, monospace; }
+           background: #e8f0fe; color: #1a56c4; font-family: Menlo, Consolas, monospace;
+           min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+           white-space: nowrap; }
   .badge.file { background: #f1f3f4; color: #666; }
   .summary-link { margin-left: auto; font-size: 12px; font-weight: 400; color: #1a73e8; }
   .strategy-body { padding: 2px 18px 16px 38px; }
   .strategy-body pre { margin: 0; white-space: pre-wrap; word-break: break-word;
                        font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
                        font-size: 13px; line-height: 1.85; color: #444; }
-  .strategy-body .to-backtest { display: inline-block; margin-top: 12px; font-size: 13px;
-                                color: #1a73e8; }
-  .strategy-body .to-backtest:hover { text-decoration: underline; }
   #strategyErr { color: #d93025; font-size: 14px; }
 
   /* 关于我们 */
@@ -90,6 +94,77 @@
                  box-shadow: 0 1px 3px rgba(0,0,0,.08); font-size: 14px; line-height: 1.9;
                  color: #444; }
   footer { text-align: center; font-size: 12px; color: #aaa; margin-top: 36px; }
+
+  /* 页内区块锚点：避开吸顶导航，点击不跳转页面 */
+  html { scroll-behavior: smooth; }
+  #strategies, #new-strategy, #my-strategy { scroll-margin-top: 72px; }
+
+  /* 新建策略 / 我的策略 面板 */
+  .panel { background: #fff; border-radius: 12px; padding: 22px 26px; margin-top: 22px;
+           box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .panel h2 { font-size: 18px; color: #1a73e8; margin: 0 0 18px;
+              padding-left: 10px; border-left: 4px solid #1a73e8; }
+  .form-group { margin-bottom: 18px; }
+  .form-group label { display: block; font-size: 14px; font-weight: 600;
+                      color: #333; margin-bottom: 6px; }
+  .form-group input[type="text"], .form-group select {
+    width: 100%; padding: 10px 14px; border: 1px solid #ddd; border-radius: 8px;
+    font-size: 15px; font-family: inherit; background: #fff; }
+  .form-group input[type="text"]:focus, .form-group select:focus {
+    border-color: #1a73e8; outline: none; box-shadow: 0 0 0 3px rgba(26,115,232,.1); }
+  .editor-toolbar { display: flex; gap: 6px; padding: 8px 12px;
+    background: #f0f2f5; border: 1px solid #ddd; border-bottom: none;
+    border-radius: 8px 8px 0 0; flex-wrap: wrap; }
+  .editor-toolbar button { padding: 4px 10px; border: 1px solid #ccc;
+    border-radius: 4px; background: #fff; color: #555; font-size: 13px;
+    cursor: pointer; transition: all .15s; }
+  .editor-toolbar button:hover { background: #e8f0fe; border-color: #1a73e8; color: #1a73e8; }
+  .editor-wrap textarea { width: 100%; min-height: 260px; padding: 14px; border: 1px solid #ddd;
+    border-radius: 0 0 8px 8px; font-size: 14px; font-family: "SF Mono", "Menlo",
+    "Consolas", monospace; line-height: 1.6; resize: vertical; color: #333; }
+  .editor-wrap textarea:focus { border-color: #1a73e8; outline: none; }
+  .btn-row { margin-top: 18px; display: flex; gap: 12px; align-items: center; }
+  .btn-submit { padding: 10px 32px; border: none; border-radius: 8px;
+    background: #1a73e8; color: #fff; font-size: 15px; font-weight: 600;
+    cursor: pointer; transition: background .2s; }
+  .btn-submit:hover { background: #1557b0; }
+  .btn-submit:disabled { background: #ccc; cursor: not-allowed; }
+  .status-msg { font-size: 14px; }
+  .status-msg.ok { color: #0f9d58; }
+  .status-msg.err { color: #d93025; }
+  .hint { font-size: 12px; color: #888; margin-top: 6px; }
+  .preview-toggle { margin-left: auto; font-size: 13px; color: #1a73e8;
+    cursor: pointer; user-select: none; }
+  .preview-box { display: none; margin-top: 16px; padding: 16px 18px; background: #fafbfc;
+                 border: 1px solid #eee; border-radius: 8px; }
+  .preview-box h3 { font-size: 15px; color: #1a73e8; margin: 0 0 10px; }
+  #previewContent { font-size: 14px; line-height: 1.8; color: #333; white-space: pre-wrap; }
+
+  /* 我的策略列表 */
+  .ms-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .ms-table th { background: #f0f2f5; color: #555; padding: 9px 12px; text-align: left;
+                 border-bottom: 1px solid #ddd; font-weight: 600; }
+  .ms-table td { padding: 9px 12px; border-bottom: 1px solid #eee; vertical-align: top; }
+  .ms-table tr.data-row:hover td { background: #f7faff; }
+  .ms-table tr.data-row { cursor: pointer; }
+  .ms-table .t-tag { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; }
+  .t-tag.t-cond { background: #e8f0fe; color: #174ea6; }
+  .t-tag.t-fs { background: #fce8e6; color: #b3261e; }
+  .ms-table .ms-name { font-weight: 600; color: #222; }
+  .ms-table .ms-date { color: #888; white-space: nowrap; }
+  .ms-table .ms-ops { white-space: nowrap; }
+  .ms-table .ms-ops button { padding: 4px 12px; border: 1px solid #1a73e8; border-radius: 5px;
+                             background: #fff; color: #1a73e8; font-size: 12.5px; cursor: pointer;
+                             margin-right: 6px; }
+  .ms-table .ms-ops button:hover { background: #e8f0fe; }
+  .ms-table .ms-ops button.view { border-color: #888; color: #666; }
+  .ms-table .ms-ops button.view:hover { background: #f0f0f0; }
+  tr.ms-detail td { background: #fafbfc; padding: 14px 18px; }
+  .ms-detail .md-body { white-space: pre-wrap; font-size: 13px; line-height: 1.7;
+                        color: #333; font-family: "SF Mono","Menlo","Consolas",monospace;
+                        max-height: 360px; overflow-y: auto; }
+  .ms-detail .md-loading { color: #999; font-size: 13px; }
+  .ms-empty { text-align: center; padding: 40px 0; color: #999; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -100,7 +175,7 @@
     <span class="brand-text">力矩量化选股平台</span>
   </a>
   <nav>
-    <a href="#strategies">选股策略</a>
+    <a href="/strategy">选股策略</a>
     <a href="/backtest">策略选股与分析</a>
     <a href="/market-overview">大盘指标概览</a>
     <a href="/industry-heat">行业热度</a>
@@ -120,23 +195,76 @@
     <p>选股要点：1.大盘无明显风险。2.行业有炒作题材。3.行业股票有共性。4.资金活跃度高。</p>
   </section>
 
-  <h2 class="section" id="strategies">选股策略</h2>
-
   <div class="page-tabs">
-    <a href="/strategy" class="active">选股策略</a>
-    <a href="/strategy/new">新建策略</a>
-    <a href="/strategy/my">我的策略</a>
+    <a href="#strategies" class="active">选股策略</a>
+    <a href="#new-strategy">新建策略</a>
+    <a href="#my-strategy">我的策略</a>
     <a href="/strategy/summary">高胜率短线选股策略总结</a>
   </div>
 
-  <p class="section-sub">共 <span id="strategyCount">…</span> 个策略（<span id="catCount">…</span>），点击任意策略可展开查看全部选股条件</p>
+  <!-- 一、选股策略：条件选股 / 以股选股 分栏 -->
+  <section id="strategies">
+    <p class="section-sub">共 <span id="strategyCount">…</span> 个策略（<span id="catCount">…</span>），点击任意策略可展开查看全部选股条件</p>
 
-  <div class="page-tabs" id="catTabs" style="display:none;"></div>
+    <div class="cat-columns" id="strategyColumns">
+      <div style="font-size:13px;color:#888;">策略列表加载中…</div>
+    </div>
+    <p id="strategyErr"></p>
+  </section>
 
-  <div class="strategy-list" id="strategyList">
-    <div style="font-size:13px;color:#888;">策略列表加载中…</div>
-  </div>
-  <p id="strategyErr"></p>
+  <!-- 二、新建策略 -->
+  <section class="panel" id="new-strategy">
+    <h2>新建策略</h2>
+
+    <div class="form-group">
+      <label for="strategyType">策略类型</label>
+      <select id="strategyType">
+        <option value="条件选股">条件选股</option>
+        <option value="以股选股">以股选股</option>
+      </select>
+    </div>
+
+    <div class="form-group">
+      <label for="strategyName">策略名称</label>
+      <input type="text" id="strategyName" placeholder="如：放量突破年线选股策略">
+      <div class="hint">文件将以「账号-策略类型-策略名称-YYYYMMDD.md」格式保存到 strategy_description/ 目录</div>
+    </div>
+
+    <div class="form-group">
+      <label for="strategyDesc">策略描述（支持 Markdown）</label>
+      <div class="editor-toolbar">
+        <button onclick="insertText('# ')">H1</button>
+        <button onclick="insertText('## ')">H2</button>
+        <button onclick="insertText('### ')">H3</button>
+        <button onclick="wrapText('**','**')">加粗</button>
+        <button onclick="wrapText('*','*')">斜体</button>
+        <button onclick="insertText('- ')">列表</button>
+        <button onclick="insertText('> ')">引用</button>
+        <button onclick="insertText('```\n','\n```')">代码块</button>
+        <button onclick="wrapText('[','](链接)')">链接</button>
+        <span class="preview-toggle" onclick="togglePreview()">预览</span>
+      </div>
+      <div class="editor-wrap">
+        <textarea id="strategyDesc" placeholder="在此输入策略描述，支持 Markdown 语法..."></textarea>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-submit" id="submitBtn" onclick="submitStrategy()">提交策略</button>
+      <span class="status-msg" id="statusMsg"></span>
+    </div>
+
+    <div class="preview-box" id="previewPanel">
+      <h3>预览</h3>
+      <div id="previewContent"></div>
+    </div>
+  </section>
+
+  <!-- 三、我的策略 -->
+  <section class="panel" id="my-strategy">
+    <h2>我的策略</h2>
+    <div id="myStrategyList"><div class="ms-empty">加载中…</div></div>
+  </section>
 
   <footer>© 2026 luckboy · 量化选股平台 · 仅供学习研究，不构成投资建议</footer>
 </main>
@@ -144,52 +272,51 @@
 <script>
 function esc(s) {
   return String(s == null ? '' : s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 let _cats = {};        // {category: [strategy, ...]}
 let _catNames = [];    // ['条件选股', '以股选股', ...]
-let _activeCat = '';
 
-function renderCat(cat) {
-  _activeCat = cat;
-  const tabs = document.getElementById('catTabs');
-  tabs.innerHTML = _catNames.map(c =>
-    `<a href="#${encodeURIComponent(c)}" class="${c === cat ? 'active' : ''}"
-        onclick="renderCat('${esc(c)}');return false;">${esc(c)}（${_cats[c].length}）</a>`
-  ).join('');
-
-  const box = document.getElementById('strategyList');
-  const items = _cats[cat] || [];
-  if (!items.length) {
-    box.innerHTML = '<div style="font-size:13px;color:#888;">该分类下暂无策略</div>';
-    return;
-  }
-  box.innerHTML = items.map((s) => {
-    const backLink = s.strategy
-        ? `<a class="to-backtest" href="/backtest?strategy=${encodeURIComponent(s.strategy)}">查看「${esc(s.strategy)}」回测结果 →</a>`
-        : '';
-    const isFindSimilar = s.file.startsWith('find_similar_');
-    const findLink = isFindSimilar
-        ? `<a class="summary-link" href="/find_similar?script=${encodeURIComponent(s.file)}"
-            onclick="event.stopPropagation()">以股选股 →</a>`
-        : '';
-    return `
+// 单个策略手风琴卡片
+function renderStrategyItem(s) {
+  const isFindSimilar = s.file.startsWith('find_similar_');
+  const findLink = isFindSimilar
+      ? `<a class="summary-link" href="/find_similar?script=${encodeURIComponent(s.file)}"
+          onclick="event.stopPropagation()">以股选股 →</a>`
+      : '';
+  return `
     <details class="strategy">
       <summary>
         <span>${esc(s.title)}</span>
         ${s.strategy ? `<span class="badge">${esc(s.strategy)}</span>` : ''}
         <span class="badge file">${esc(s.file)}</span>
-        ${backLink ? `<a class="summary-link" href="/backtest?strategy=${encodeURIComponent(s.strategy)}"
-                    onclick="event.stopPropagation()">回测结果 →</a>` : ''}
         ${findLink}
       </summary>
       <div class="strategy-body">
         <pre>${esc(s.doc) || '（该策略暂无选股条件说明）'}</pre>
-        ${backLink}
         ${findLink}
       </div>
     </details>`;
+}
+
+// 条件选股 / 以股选股 并排分栏（每个分类一列，不再卡片切换）
+function renderStrategyColumns() {
+  const box = document.getElementById('strategyColumns');
+  if (!_catNames.length) {
+    box.innerHTML = '<div style="font-size:13px;color:#888;">未发现策略文件</div>';
+    return;
+  }
+  box.innerHTML = _catNames.map(cat => {
+    const items = _cats[cat] || [];
+    const body = items.length
+        ? items.map(renderStrategyItem).join('')
+        : '<div style="font-size:13px;color:#888;">该分类下暂无策略</div>';
+    return `<section class="cat-column">
+      <div class="strategy-cat">${esc(cat)}（${items.length}）</div>
+      ${body}
+    </section>`;
   }).join('');
 }
 
@@ -201,17 +328,187 @@ fetch('/api/strategies_meta').then(r => r.json()).then(d => {
   _catNames = Object.keys(_cats);
   document.getElementById('catCount').textContent = _catNames.map(c => `${c} ${_cats[c].length} 个`).join(' · ');
   if (!list.length) {
-    document.getElementById('strategyList').innerHTML = '<div style="font-size:13px;color:#888;">未发现策略文件</div>';
+    document.getElementById('strategyColumns').innerHTML =
+        '<div style="font-size:13px;color:#888;">未发现策略文件</div>';
     return;
   }
-  // 显示分类切换卡片
-  if (_catNames.length > 1) {
-    document.getElementById('catTabs').style.display = '';
-  }
-  renderCat(_catNames[0]);
+  renderStrategyColumns();
 }).catch(err => {
   document.getElementById('strategyErr').textContent = '策略列表加载失败: ' + err;
 });
+
+// ---------------- 二级页签：仅页内定位，不跳转页面 ----------------
+const _tabLinks = Array.from(document.querySelectorAll('.page-tabs a[href^="#"]'));
+const _tabSections = _tabLinks.map(a => document.querySelector(a.getAttribute('href')));
+_tabLinks.forEach(a => a.addEventListener('click', () => {
+  _tabLinks.forEach(x => x.classList.remove('active'));
+  a.classList.add('active');
+}));
+window.addEventListener('scroll', () => {
+  const y = window.scrollY + 90;
+  let cur = 0;
+  _tabSections.forEach((sec, i) => { if (sec && sec.offsetTop <= y) cur = i; });
+  _tabLinks.forEach((a, i) => a.classList.toggle('active', i === cur));
+}, { passive: true });
+
+// ---------------- 新建策略 ----------------
+const editor = document.getElementById('strategyDesc');
+
+function insertText(prefix, suffix = '') {
+  const start = editor.selectionStart;
+  const end = editor.selectionEnd;
+  const text = editor.value;
+  const selected = text.substring(start, end);
+  editor.value = text.substring(0, start) + prefix + selected + suffix + text.substring(end);
+  editor.focus();
+  editor.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
+}
+
+function wrapText(prefix, suffix) { insertText(prefix, suffix); }
+
+let _previewMode = false;
+function togglePreview() {
+  _previewMode = !_previewMode;
+  document.getElementById('previewPanel').style.display = _previewMode ? 'block' : 'none';
+  document.querySelector('.preview-toggle').textContent = _previewMode ? '编辑' : '预览';
+  document.getElementById('previewContent').textContent =
+      _previewMode ? (editor.value || '（空）') : '';
+}
+
+function showMsg(text, type) {
+  const el = document.getElementById('statusMsg');
+  el.textContent = text;
+  el.className = 'status-msg ' + type;
+}
+
+function submitStrategy() {
+  const type = document.getElementById('strategyType').value;
+  const name = document.getElementById('strategyName').value.trim();
+  const description = editor.value.trim();
+  if (!name) { showMsg('请输入策略名称', 'err'); return; }
+  if (!description) { showMsg('请输入策略描述', 'err'); return; }
+
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true; btn.textContent = '提交中…';
+
+  fetch('/api/strategy_submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: type, name: name, description: description }),
+  }).then(r => r.json()).then(d => {
+    if (d.error) {
+      showMsg('❌ ' + d.error, 'err');
+    } else {
+      showMsg('✅ 提交成功！文件：' + d.filename, 'ok');
+      loadMyStrategies();        // 同页刷新「我的策略」列表
+    }
+    btn.disabled = false; btn.textContent = '提交策略';
+  }).catch(err => {
+    showMsg('❌ 提交失败: ' + err, 'err');
+    btn.disabled = false; btn.textContent = '提交策略';
+  });
+}
+
+// ---------------- 我的策略 ----------------
+function fmtDate(s) {
+  return s && /^\d{8}$/.test(s) ? s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8) : (s || '');
+}
+
+function loadMyStrategies() {
+  const box = document.getElementById('myStrategyList');
+  box.innerHTML = '<div class="ms-empty">加载中…</div>';
+  fetch('/api/my_strategies').then(r => r.json()).then(d => {
+    if (d.error) { box.innerHTML = '<div class="ms-empty">' + esc(d.error) + '</div>'; return; }
+    const list = d.strategies || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="ms-empty">暂无策略，可在上方「新建策略」中创建</div>';
+      return;
+    }
+    let html = '<table class="ms-table"><thead><tr>'
+      + '<th style="width:90px">类型</th><th>策略名称</th><th style="width:110px">提交日期</th>'
+      + '<th style="width:150px">操作</th></tr></thead><tbody>';
+    list.forEach(s => {
+      const cls = s.type === '以股选股' ? 't-fs' : 't-cond';
+      html += '<tr class="data-row" data-filename="' + esc(s.filename) + '">'
+        + '<td><span class="t-tag ' + cls + '">' + esc(s.type) + '</span></td>'
+        + '<td class="ms-name">' + esc(s.name) + '</td>'
+        + '<td class="ms-date">' + fmtDate(s.date) + '</td>'
+        + '<td class="ms-ops">'
+        +   '<button class="view" onclick="event.stopPropagation();toggleStrategyDetail(this)">查看</button>'
+        +   '<button onclick="event.stopPropagation();editStrategy(this)">编辑</button>'
+        + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    box.innerHTML = html;
+  }).catch(() => {
+    box.innerHTML = '<div class="ms-empty">加载失败，请刷新重试</div>';
+  });
+}
+
+// 点击「查看」：在行下方展开/收起策略内容
+function toggleStrategyDetail(btn) {
+  const tr = btn.closest('tr.data-row');
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains('ms-detail')) {
+    next.remove();
+    btn.textContent = '查看';
+    return;
+  }
+  const existed = tr.parentNode.querySelector('tr.ms-detail');
+  if (existed) existed.remove();
+  document.querySelectorAll('.ms-ops button.view').forEach(b => b.textContent = '查看');
+  btn.textContent = '收起';
+  const dr = document.createElement('tr');
+  dr.className = 'ms-detail';
+  dr.innerHTML = '<td colspan="4"><div class="md-loading">内容加载中…</div></td>';
+  tr.parentNode.insertBefore(dr, tr.nextSibling);
+  fetch('/api/my_strategy?filename=' + encodeURIComponent(tr.dataset.filename))
+    .then(r => r.json()).then(d => {
+      if (!dr.parentNode) return;
+      if (d.error) { dr.querySelector('td').innerHTML = '<div class="md-loading">' + esc(d.error) + '</div>'; return; }
+      dr.querySelector('td').innerHTML = '<div class="md-body"></div>';
+      dr.querySelector('.md-body').textContent = d.description || '（无内容）';
+    }).catch(() => {
+      if (dr.parentNode) dr.querySelector('td').innerHTML = '<div class="md-loading">内容加载失败</div>';
+    });
+}
+
+// 点击「编辑」：在页内回填表单，不跳转页面
+function editStrategy(btn) {
+  const filename = btn.closest('tr').dataset.filename;
+  fillStrategyForEdit(filename);
+}
+
+function fillStrategyForEdit(filename) {
+  fetch('/api/my_strategy?filename=' + encodeURIComponent(filename))
+    .then(r => r.json()).then(d => {
+      if (d.error) { alert('加载策略失败: ' + d.error); return; }
+      document.getElementById('strategyType').value = d.type || '条件选股';
+      document.getElementById('strategyName').value = d.name || '';
+      editor.value = d.description || '';
+      showMsg('已载入策略「' + (d.name || '') + '」，修改后重新提交即可覆盖同名文件', 'ok');
+      document.getElementById('new-strategy').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById('strategyName').focus({ preventScroll: true });
+    }).catch(e => alert('加载策略失败: ' + e));
+}
+
+// 点击策略行任意位置（操作按钮除外）等同点「查看」
+document.getElementById('myStrategyList').addEventListener('click', e => {
+  if (e.target.closest('.ms-ops')) return;
+  const tr = e.target.closest('tr.data-row');
+  if (tr) {
+    const btn = tr.querySelector('button.view');
+    if (btn) toggleStrategyDetail(btn);
+  }
+});
+
+loadMyStrategies();
+
+// 兼容旧链接 /strategy?edit=文件名：直接回填表单
+(function fillFromEdit() {
+  const filename = new URLSearchParams(location.search).get('edit');
+  if (filename) fillStrategyForEdit(filename);
+})();
 </script>
 </body>
 </html>

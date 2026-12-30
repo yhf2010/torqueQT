@@ -418,9 +418,11 @@ mkdir -p "${PLIST_DIR}"
     <string>${DAILY_LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>${INSTALL_DIR}/.venv/bin/python3</string>
-        <string>${INSTALL_DIR}/run_daily_stock_tasks.py</string>
+        <string>/bin/bash</string>
+        <string>${INSTALL_DIR}/run_daily_stock_tasks.sh</string>
     </array>
+    <!-- 必须经 bash 包装启动：macOS 14 下 launchd 直调解释器会因 TCC 拒绝访问
+         ~/Documents 而无法读取 .venv/pyvenv.cfg，进程直接退出码 1（授 FDA 亦无效）。 -->
     <key>WorkingDirectory</key>
     <string>${INSTALL_DIR}</string>
     <key>StartCalendarInterval</key>

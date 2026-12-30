@@ -47,10 +47,40 @@
 }
 section[role="cover"] { page: cover; }
 body {
+  margin: 0;
+  background: #fff;
+}
+/* 正文栏：保持原有 A4 窄栏宽度，由 .doc 包裹 */
+.doc {
   max-width: var(--page-content-width);
   margin-left: auto;
   margin-right: auto;
+  padding: 8pt 0 48pt 0;
 }
+/* 顶部导航栏 — 与其他页面一致 */
+.navbar {
+  position: sticky; top: 0; z-index: 100;
+  display: flex; align-items: center; gap: 16px;
+  height: 56px; padding: 0 20px;
+  background: #1a73e8; box-shadow: 0 2px 6px rgba(0,0,0,.15);
+  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.navbar, .navbar * { box-sizing: border-box; }
+.navbar .brand { display: flex; align-items: center; gap: 10px; margin-right: 8px;
+                 text-decoration: none; }
+.navbar .brand img { height: 40px; width: auto; border-radius: 7px;
+                     box-shadow: 0 1px 4px rgba(0,0,0,.3); background: #0b2545; }
+.navbar .brand .brand-text { color: #fff; font-size: 17px; font-weight: 600;
+                             white-space: nowrap; }
+.navbar nav { display: flex; gap: 0; height: 100%; }
+.navbar nav a { display: flex; align-items: center; padding: 0 12px; height: 100%;
+                white-space: nowrap; text-decoration: none;
+                color: rgba(255,255,255,.88); font-size: 14px; }
+.navbar nav a:hover { background: #1558b0; color: #fff; }
+.navbar nav a.active { background: #1558b0; color: #fff; font-weight: 600; }
+/* 目录锚点跳转时避开吸顶导航 */
+[id] { scroll-margin-top: 70px; }
+@media print { .navbar { display: none; } .doc { padding: 0; } }
 p.bd {
   font-family: var(--ff-body);
   font-size: var(--fs-body);
@@ -226,6 +256,29 @@ a.toc-a { text-decoration: none; color: var(--color-text); }
 </style>
 </head>
 <body>
+
+<header class="navbar">
+  <a class="brand" href="/" title="力矩量化选股平台">
+    <img src="/static/logo.png" alt="力矩量化选股平台logo">
+    <span class="brand-text">力矩量化选股平台</span>
+  </a>
+  <nav>
+    <a href="/strategy">选股策略</a>
+    <a href="/backtest">策略选股与分析</a>
+    <a href="/market-overview">大盘指标概览</a>
+    <a href="/industry-heat">行业热度</a>
+    <a href="/my_stocks">我的股票池</a>
+    <a href="/monitor">股票监控</a>
+    <a href="/analyzer">智能分析</a>
+    <a href="/stock-detail">个股详情</a>
+    <a href="/etf">基金和ETF专区</a>
+    <a href="/cron">数据同步与任务监控</a>
+    <a href="/about">关于力矩量化</a>
+    <a href="/notes" class="active">学习天地</a>
+  </nav>
+</header>
+
+<div class="doc">
 
 <section role="cover">
   <p class="cv-tag">直播回放笔记 · 专题整理</p>
@@ -779,5 +832,7 @@ a.toc-a { text-decoration: none; color: var(--color-text); }
 <p class="bd">最后说明一处口径差异：资料中“融资余额占比”既有“2.5%–3% 为温和、超过 4% 过热”的区间说法，也有“突破 2.5% 需警惕”的提示，两者相差一个台阶，阅读时以区间表为准、以趋势变化为要。本文只做归纳，不构成任何投资建议。</p>
 
 </section>
+
+</div>
 </body>
 </html>

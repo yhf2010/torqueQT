@@ -170,6 +170,7 @@
     <button type="button" class="active" data-tab="industry" onclick="switchTab('industry')">行业热度</button>
     <button type="button" data-tab="limit" onclick="switchTab('limit')">当日涨/跌停</button>
     <button type="button" data-tab="highmark" onclick="switchTab('highmark')">高标</button>
+    <button type="button" data-tab="streak" onclick="switchTab('streak')">连板</button>
   </div>
 
   <div id="paneIndustry">
@@ -254,6 +255,70 @@
       </table>
     </div>
     <div class="pager" id="hmPager"></div>
+  </div>
+
+  <div id="paneStreak" style="display:none">
+    <div class="hm-head" id="streakHead">加载中…</div>
+    <section class="strong-block">
+      <h2 class="block-title">2 连板<span class="block-sub" id="streak2Sub"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th class="center" style="width:56px">序号</th>
+            <th class="left">股票代码</th>
+            <th class="left">股票名称</th>
+            <th class="center">连板数</th>
+            <th class="center">连板区间</th>
+            <th class="left">所属板块</th>
+            <th class="left">行业</th>
+            <th>总市值(亿)</th>
+            <th>最新收盘价</th>
+            <th>最新涨跌幅</th>
+          </tr></thead>
+          <tbody id="streak2Body"><tr><td colspan="10" class="loading">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="strong-block">
+      <h2 class="block-title">3 连板<span class="block-sub" id="streak3Sub"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th class="center" style="width:56px">序号</th>
+            <th class="left">股票代码</th>
+            <th class="left">股票名称</th>
+            <th class="center">连板数</th>
+            <th class="center">连板区间</th>
+            <th class="left">所属板块</th>
+            <th class="left">行业</th>
+            <th>总市值(亿)</th>
+            <th>最新收盘价</th>
+            <th>最新涨跌幅</th>
+          </tr></thead>
+          <tbody id="streak3Body"><tr><td colspan="10" class="loading">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="strong-block">
+      <h2 class="block-title">4 ~ 12 连板<span class="block-sub" id="streak4Sub"></span></h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th class="center" style="width:56px">序号</th>
+            <th class="left">股票代码</th>
+            <th class="left">股票名称</th>
+            <th class="center">连板数</th>
+            <th class="center">连板区间</th>
+            <th class="left">所属板块</th>
+            <th class="left">行业</th>
+            <th>总市值(亿)</th>
+            <th>最新收盘价</th>
+            <th>最新涨跌幅</th>
+          </tr></thead>
+          <tbody id="streak4Body"><tr><td colspan="10" class="loading">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -740,6 +805,8 @@ function stepHm(dir) {
 // ---- 「高标」二级卡片页：近 10 个交易日涨幅 > 40% 或跌幅 > 30% ----
 const HM_PAGE_SIZE = 15;      // 每页最多 15 只
 let _hmRows = [], _hmPage = 1, _hmLoaded = false;
+// 连板页签：2 连板 / 3 连板 / 4~12 连板
+let _streakRows = [], _streakLoaded = false;
 let _hmOrder = 'desc';        // 近10日涨跌幅排序：desc 倒序 / asc 正序
 
 const LIMIT_PAGE_SIZE = 15;   // 当日涨/跌停每页最多 15 只
@@ -750,13 +817,16 @@ function switchTab(name) {
   const isIndustry = (name === 'industry');
   const isLimit = (name === 'limit');
   const isHm = (name === 'highmark');
+  const isStreak = (name === 'streak');
   document.querySelectorAll('.tabs button').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === name));
   document.getElementById('paneIndustry').style.display = isIndustry ? '' : 'none';
   document.getElementById('paneLimit').style.display = isLimit ? '' : 'none';
   document.getElementById('paneHighMark').style.display = isHm ? '' : 'none';
+  document.getElementById('paneStreak').style.display = isStreak ? '' : 'none';
   if (isLimit && !_limitLoaded) loadDailyLimit();
   if (isHm && !_hmLoaded) loadHighMark();
+  if (isStreak && !_streakLoaded) loadLimitStreak();
 }
 
 function loadDailyLimit() {
@@ -958,6 +1028,62 @@ function sortHmByRet() {
     : Number(a.ret_pct) - Number(b.ret_pct));
   _hmPage = 1;
   renderHighMark();
+}
+
+// ---- 连板页签：2 连板 / 3 连板 / 4~12 连板 ----
+function loadLimitStreak() {
+  _streakLoaded = true;
+  fetch('/api/industry_heat_limit_up_streak').then(r => r.json()).then(d => {
+    _streakRows = d.rows || [];
+    const head = document.getElementById('streakHead');
+    if (d.trade_date) {
+      const c = d.counts || {};
+      head.innerHTML = `${fmtDate(d.trade_date)} 收盘：2连板 <b>${c['2'] || 0}</b> 只，`
+        + `3连板 <b>${c['3'] || 0}</b> 只，4连板及以上 <b>${c['ge4'] || 0}</b> 只；`
+        + `最高 ${d.max_streak || 0} 连板；主板涨幅 &gt;9%、创业板/科创板 &gt;19% 判定为涨停`;
+    } else {
+      head.textContent = d.error || '暂无数据';
+    }
+    renderStreakSection(2, 2, 'streak2Body', 'streak2Sub');
+    renderStreakSection(3, 3, 'streak3Body', 'streak3Sub');
+    renderStreakSection(4, 12, 'streak4Body', 'streak4Sub');
+  }).catch(() => {
+    _streakLoaded = false;
+    ['streak2Body', 'streak3Body', 'streak4Body'].forEach(id => {
+      document.getElementById(id).innerHTML =
+        '<tr><td colspan="10" class="empty">加载失败，请刷新重试</td></tr>';
+    });
+  });
+}
+
+// 渲染指定连板区间的表格；minStreak=maxStreak 表示单一天数
+function renderStreakSection(minStreak, maxStreak, bodyId, subId) {
+  const rows = _streakRows.filter(r =>
+    Number(r.streak) >= minStreak && Number(r.streak) <= maxStreak);
+  document.getElementById(subId).textContent = `（共 ${rows.length} 只）`;
+  const body = document.getElementById(bodyId);
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="10" class="empty">当前无该连板区间的股票</td></tr>';
+    return;
+  }
+  body.innerHTML = rows.map((r, i) => {
+    const code = esc(r.ts_code);
+    const name = esc(r.stock_name);
+    const pct = Number(r.pct_chg);
+    const cls = pct >= 0 ? 'pos' : 'neg';
+    return `<tr class="stock-row" data-code="${code}" data-name="${name}" onclick="openKlineModal(this)">
+      <td class="center muted">${i + 1}</td>
+      <td class="left">${code}</td>
+      <td class="left">${name}</td>
+      <td class="center"><b>${r.streak}</b></td>
+      <td class="center">${fmtDate(r.start_date)} ~ ${fmtDate(r.end_date)}</td>
+      <td class="left">${esc(r.board_name || '')}</td>
+      <td class="left">${esc(r.industry || '-')}</td>
+      <td>${r.total_mv == null ? '-' : Number(r.total_mv).toFixed(2)}</td>
+      <td>${Number(r.close).toFixed(2)}</td>
+      <td class="${cls}"><b>${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%</b></td>
+    </tr>`;
+  }).join('');
 }
 
 </script>

@@ -7,11 +7,16 @@
 从 strategy_selected_stock_daily_t 表读取指定策略 + 日期范围内的选股记录，
 结合 stock_daily_t 和 index_daily_t 数据，计算聚合回测评价指标：
 
+收益口径（买入价）：
+  信号日 T 收盘后确认选股，买入价取 T+1 个交易日的开盘价；
+  T+1 停牌无开盘价时顺延到下一个有开盘价的交易日。
+  窗口内所有收盘价涨跌幅均相对该买入价计算。
+
 收益类指标：
-  - 10日最大收益率：选中股票在 T+1~T+10 窗口最大涨幅的均值
-  - 20日最大收益率：选中股票在 T+1~T+20 窗口最大涨幅的均值
-  - 相对上证指数超额收益率：股票收益 - 上证指数同期收益
-  - 相对创业板指数超额收益率：股票收益 - 创业板指同期收益
+  - 10日最大收益率：选中股票在 T+1~T+10 窗口（相对买入价）最大涨幅的均值
+  - 20日最大收益率：选中股票在 T+1~T+20 窗口（相对买入价）最大涨幅的均值
+  - 相对上证指数超额收益率：股票收益 - 上证指数同期收益（同口径 T+1 开盘买入）
+  - 相对创业板指数超额收益率：股票收益 - 创业板指同期收益（同口径 T+1 开盘买入）
 
 风险类指标：
   - 10日最大跌幅：选中股票在 T+1~T+10 窗口最大跌幅的均值
@@ -67,45 +72,49 @@ FUTURE_DAYS_20 = 20
 
 
 def _compute_stock_metrics(cursor, ts_code, trade_date):
-    """从 stock_daily_t 实时计算个股 T 日后 10/20 日窗口最大涨跌幅（%）。
+    """从 stock_daily_t 实时计算「T+1 开盘买入」后 10/20 日窗口的最大涨跌幅（%）。
 
-    返回 dict: {max_gain_10d, max_down_10d, max_gain_20d, max_down_20d}
-    数据不足时对应字段为 None；T 日无收盘价或无未来数据时返回 None。
+    买入价 = T 之后第一个有开盘价的交易日的开盘价（正常即 T+1）；
+    T+1 停牌无开盘价时顺延到下一个有开盘价的交易日。
+    窗口 = 买入日起 10 / 20 个交易日的收盘价，涨跌幅相对买入价计算。
+    T 日后完全没有可成交的开盘价或收盘价时返回 None。
     """
-    # T 日收盘价
-    cursor.execute(
-        "SELECT close FROM stock_daily_t WHERE ts_code=%s AND trade_date=%s",
-        (ts_code, trade_date))
-    row = cursor.fetchone()
-    if not row or not row['close'] or float(row['close']) <= 0:
-        return None
-    base_close = float(row['close'])
-    # T 日后收盘价序列
+    # T 日之后的行情（买入日 + 持有窗口，最多取 60 个交易日足够覆盖 T+20）
     cursor.execute("""
-        SELECT close FROM stock_daily_t
-        WHERE ts_code=%s AND trade_date>%s AND close>0
-        ORDER BY trade_date ASC
+        SELECT trade_date, open, close FROM stock_daily_t
+        WHERE ts_code=%s AND trade_date>%s
+        ORDER BY trade_date ASC LIMIT 60
     """, (ts_code, trade_date))
-    closes = [float(r['close']) for r in cursor.fetchall()]
+    rows = cursor.fetchall() or []
+
+    # 买入日：T 之后第一个有有效开盘价的交易日（停牌无开盘价则顺延）
+    buy_idx = None
+    for i, r in enumerate(rows):
+        if r['open'] is not None and float(r['open']) > 0:
+            buy_idx = i
+            break
+    if buy_idx is None:
+        return None
+    base_open = float(rows[buy_idx]['open'])
+
+    # 买入日起的收盘价序列（跳过停牌无收盘价的日子）
+    closes = [float(r['close']) for r in rows[buy_idx:]
+              if r['close'] is not None and float(r['close']) > 0]
     if not closes:
         return None
-    result = {}
+
+    result = {'max_gain_10d': None, 'max_down_10d': None,
+              'max_gain_20d': None, 'max_down_20d': None}
     # 10 日窗口
     if len(closes) >= FUTURE_DAYS_10:
         w10 = closes[:FUTURE_DAYS_10]
-        result['max_gain_10d'] = (max(w10) / base_close - 1) * 100
-        result['max_down_10d'] = (min(w10) / base_close - 1) * 100
-    else:
-        result['max_gain_10d'] = None
-        result['max_down_10d'] = None
+        result['max_gain_10d'] = (max(w10) / base_open - 1) * 100
+        result['max_down_10d'] = (min(w10) / base_open - 1) * 100
     # 20 日窗口
     if len(closes) >= FUTURE_DAYS_20:
         w20 = closes[:FUTURE_DAYS_20]
-        result['max_gain_20d'] = (max(w20) / base_close - 1) * 100
-        result['max_down_20d'] = (min(w20) / base_close - 1) * 100
-    else:
-        result['max_gain_20d'] = None
-        result['max_down_20d'] = None
+        result['max_gain_20d'] = (max(w20) / base_open - 1) * 100
+        result['max_down_20d'] = (min(w20) / base_open - 1) * 100
     return result
 
 
@@ -131,11 +140,10 @@ def _fetch_selected_records(cursor, strategy, start_date, end_date):
     return cursor.fetchall()
 
 
-def _fetch_index_closes(cursor, ts_code, start_date, end_date):
-    """读取指数收盘价，返回 {trade_date: close} 字典。"""
-    # 向前扩展 30 天确保能取到 T 日收盘价
+def _fetch_index_prices(cursor, ts_code, start_date, end_date):
+    """读取指数开盘/收盘价，返回 {trade_date: (open, close)} 字典。"""
     sql = """
-        SELECT trade_date, close FROM index_daily_t
+        SELECT trade_date, open, close FROM index_daily_t
         WHERE ts_code = %s AND close > 0
     """
     params = [ts_code]
@@ -147,35 +155,38 @@ def _fetch_index_closes(cursor, ts_code, start_date, end_date):
         params.append(end_date)
     sql += " ORDER BY trade_date"
     cursor.execute(sql, params)
-    return {r['trade_date']: float(r['close']) for r in cursor.fetchall()}
+    return {r['trade_date']: (float(r['open']) if r['open'] else None, float(r['close']))
+            for r in cursor.fetchall()}
 
 
-def _compute_index_return(index_closes, trade_dates_sorted, base_date, window):
-    """计算指数在 base_date 后 window 个交易日的收益率（%）。
+def _compute_index_return(index_prices, trade_dates_sorted, base_date, window):
+    """计算指数「T+1 开盘买入、持有 window 个交易日」的收益率（%）。
 
-    用指数自身的交易日序列找 T 日和 T+window 日收盘价。
+    与个股口径一致：买入价取 T 之后第一个有开盘价的交易日的开盘价，
+    卖出价取买入日起第 window 个交易日的收盘价。
     """
     dates = trade_dates_sorted
-    if base_date not in index_closes:
-        return None
-    base_close = index_closes[base_date]
-    if base_close <= 0:
-        return None
-    # 找 base_date 在 dates 中的位置
     try:
-        idx = dates.index(base_date)
+        i0 = dates.index(base_date)
     except ValueError:
         return None
-    future_idx = idx + window
-    if future_idx >= len(dates):
+    # 买入日：T 之后第一个有有效开盘价的交易日
+    buy_i = None
+    for j in range(i0 + 1, min(i0 + 61, len(dates))):
+        o = index_prices.get(dates[j], (None, None))[0]
+        if o and o > 0:
+            buy_i = j
+            break
+    if buy_i is None:
         return None
-    future_date = dates[future_idx]
-    if future_date not in index_closes:
+    base_open = index_prices[dates[buy_i]][0]
+    exit_i = buy_i + window - 1
+    if exit_i >= len(dates):
         return None
-    future_close = index_closes[future_date]
-    if future_close <= 0:
+    exit_close = index_prices.get(dates[exit_i], (None, None))[1]
+    if not exit_close or exit_close <= 0:
         return None
-    return (future_close / base_close - 1) * 100
+    return (exit_close / base_open - 1) * 100
 
 
 def run_backtest(strategy=None, start_date=None, end_date=None, records=None):
@@ -245,10 +256,10 @@ def run_backtest(strategy=None, start_date=None, end_date=None, records=None):
             if all_dates:
                 idx_start = all_dates[0]
                 idx_end = all_dates[-1]
-            sh_closes = _fetch_index_closes(cursor, SH_INDEX, idx_start, idx_end)
-            sz_closes = _fetch_index_closes(cursor, SZ_INDEX, idx_start, idx_end)
-            sh_dates = sorted(sh_closes.keys())
-            sz_dates = sorted(sz_closes.keys())
+            sh_prices = _fetch_index_prices(cursor, SH_INDEX, idx_start, idx_end)
+            sz_prices = _fetch_index_prices(cursor, SZ_INDEX, idx_start, idx_end)
+            sh_dates = sorted(sh_prices.keys())
+            sz_dates = sorted(sz_prices.keys())
 
             # 3. 计算聚合指标
             gains_10d = [float(r['max_gain_10d']) for r in valid_records
@@ -265,14 +276,14 @@ def run_backtest(strategy=None, start_date=None, end_date=None, records=None):
             avg_down_10d = _safe_round(_avg(down_10d))
             avg_down_20d = _safe_round(_avg(down_20d))
 
-            # 指数收益：对每个选股日期计算 T+10 / T+20 收益率
+            # 指数收益：对每个选股日期按同一口径（T+1 开盘买入、持有 10 个交易日）计算
             sh_returns_10d = []
             sz_returns_10d = []
             for d in valid_dates:
-                r = _compute_index_return(sh_closes, sh_dates, d, 10)
+                r = _compute_index_return(sh_prices, sh_dates, d, 10)
                 if r is not None:
                     sh_returns_10d.append(r)
-                r = _compute_index_return(sz_closes, sz_dates, d, 10)
+                r = _compute_index_return(sz_prices, sz_dates, d, 10)
                 if r is not None:
                     sz_returns_10d.append(r)
 
@@ -502,7 +513,8 @@ INSERT_BACKTEST_TASK_SQL = """
 
 UPDATE_TASK_PROGRESS_SQL = """
     UPDATE backtest_task_t
-    SET stage = %s, progress_done = %s, progress_total = %s, progress_current_date = %s
+    SET stage = IF(stage = 'stopping', 'stopping', %s),
+        progress_done = %s, progress_total = %s, progress_current_date = %s
     WHERE task_id = %s
 """
 
@@ -651,6 +663,38 @@ def list_backtest_tasks(account, strategy=None, start_date=None, end_date=None, 
             return {'tasks': [_task_row_to_dict(r) for r in rows]}
     except Exception as e:
         return {'error': f'查询任务列表失败: {e}'}
+    finally:
+        close_connection(conn)
+
+
+def fail_orphan_backtest_tasks(reason='服务重启导致任务中断，请重新执行'):
+    """启动时回收：把注册表中残留的 running 任务标记为 failed。
+
+    回测任务跑在 Flask 进程内的守护线程上，进程退出（重启/Ctrl+C/崩溃）即中断，
+    且没有断点续跑；新进程启动时内存中不可能存在在途线程，因此注册表里所有
+    running 记录都是上次残留，统一标记为失败，避免前端一直显示「运行中」、
+    以及相同策略+区间的任务被防重复逻辑一直挡住。
+
+    返回 (更新行数, 错误信息)。
+    """
+    conn = get_mysql_connection()
+    if not conn:
+        return 0, '数据库连接失败'
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(CREATE_BACKTEST_TASK_SQL)
+            cursor.execute(
+                "UPDATE backtest_task_t "
+                "SET status='failed', stage='failed', error=%s, "
+                "    end_time=NOW(), "
+                "    duration=TIMESTAMPDIFF(SECOND, start_time, NOW()) "
+                "WHERE status='running'", (reason,))
+            updated = cursor.rowcount
+        conn.commit()
+        return updated, ''
+    except Exception as e:
+        conn.rollback()
+        return 0, str(e)
     finally:
         close_connection(conn)
 
