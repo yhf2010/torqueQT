@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-选股策略: 30日均线斜率选股
+选股策略: 40日ma30走平选股
 
 从 stock_daily_t 读取最近约 200 个自然日的日线（不足则取实际可得数据），
 按 ts_code 分组后计算 MA30 与斜率，选出同时满足以下条件的股票：
@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_insert_strategy_selected_record import record_selected_stocks
 
-STRATEGY_NAME = "30日均线斜率选股"
+STRATEGY_NAME = "40日ma30走平选股"
 
 MA_PERIOD = 30            # 均线周期
 SLOPE_WINDOW = 40         # 斜率统计总窗口（交易日）
@@ -158,7 +158,7 @@ def analyze_ma30_slope(df: pd.DataFrame) -> list:
     results.sort(key=lambda r: r['angle'], reverse=True)
 
     print("\n" + "=" * 60)
-    print("30日均线斜率选股策略 · 过滤漏斗")
+    print("40日ma30走平选股策略 · 过滤漏斗")
     print("-" * 40)
     print(f"  股票总数量:                       {total_stocks}")
     print(f"  - 总市值>100亿:                   {cnt_mv}")
@@ -180,7 +180,7 @@ def analyze_for_backtest(df, target_date=None):
 
 def main():
     print("=" * 60)
-    print("📊 30日均线斜率选股模型")
+    print("📊 40日ma30走平选股模型")
     print("=" * 60)
     print(f"\n⏰ 当前时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
@@ -215,12 +215,15 @@ def main():
                   f"{r['ma30']:>9.2f} {r['angle_1']:>7.2f}° {r['angle_2']:>7.2f}° "
                   f"{r['recent_gain']:>9.2f}%")
 
-        # 选股结果入库（便于回测）
+        # 选股结果入库（便于回测）；无结果时清除该策略当天旧记录
+        selection_date = str(df['trade_date'].max())
         record_selected_stocks(
             STRATEGY_NAME,
             [{'ts_code': r['ts_code'], 'stock_name': r['stock_name'], 'selected': 1}
              for r in results],
-            str(df['trade_date'].max()))
+            selection_date)
+    else:
+        record_selected_stocks(STRATEGY_NAME, [], str(df['trade_date'].max()))
 
     print(f"\n🎉 选股完成！共选出 {len(results)} 只股票")
     close_connection(conn)

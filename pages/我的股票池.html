@@ -40,16 +40,26 @@
                         font-weight: 600; }
   .tab-panel { padding-top: 14px; }
   .trade-note { font-size: 12px; color: #888; }
-  /* 市场统计分析：与大盘指标概览一致的核心指标卡片 */
-  .stats-kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
-  .stats-kpi .kpi-card { border: 1px solid #d9dee6; border-radius: 8px; padding: 14px;
-                         text-align: center; background: #fcfdff; }
+  /* 持仓个股市场对比：指标卡片左侧留出与下方表格「股票」列等宽的占位列，
+     使近 N 日指标与表格列在纵轴上对齐；卡片间距用 margin，避免 gap 造成列偏移 */
+  .stats-kpi { display: grid; grid-template-columns: 150px repeat(6, 1fr); column-gap: 0; }
+  .stats-kpi .kpi-spacer { }
+  .stats-kpi .kpi-card { border: 1px solid #d9dee6; border-radius: 8px; padding: 12px 8px;
+                         margin: 0 3px; text-align: center; background: #fcfdff; }
   .stats-kpi .kpi-card .kpi-label { display: block; color: #5a6472; font-size: 12px; }
-  .stats-kpi .kpi-card b { display: block; font-size: 22px; margin: 4px 0 2px; color: #333; }
+  .stats-kpi .kpi-card b { display: block; font-size: 20px; margin: 4px 0 2px; color: #333; }
   .stats-kpi .kpi-card b.pos { color: #d93025; }
   .stats-kpi .kpi-card b.neg { color: #0f9d58; }
-  .stats-kpi .kpi-card .kpi-sub { color: #8a93a1; font-size: 11.5px; margin-top: 4px; }
-  @media (max-width: 1100px) { .stats-kpi { grid-template-columns: repeat(3, 1fr); } }
+  .stats-kpi .kpi-card .kpi-sub { color: #8a93a1; font-size: 11px; margin-top: 4px; }
+  @media (max-width: 1100px) { .stats-kpi { grid-template-columns: 120px repeat(3, 1fr); } }
+  /* 统计表：固定布局，股票列收窄到 150px（与卡片占位列等宽），其余列等分对齐 */
+  #statsArea table { table-layout: fixed; }
+  #statsArea table th, #statsArea table td { padding: 8px 8px; text-align: center; }
+  #statsArea table th:first-child,
+  #statsArea table td:first-child { text-align: left; }
+  #statsArea table th:first-child,
+  #statsArea table td:first-child { width: 150px; }
+  #statsArea table td:first-child .code { font-size: 11px; margin-left: 5px; }
   .stats-sub { margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: #333; }
   .stats-sub .cnt { font-size: 12px; color: #888; font-weight: 400; margin-left: 6px; }
   #statsArea .code { color: #888; font-size: 11.5px; margin-left: 6px; }
@@ -196,7 +206,7 @@
   <a href="javascript:void(0)" class="active" data-tab="pool">我的股票池</a>
   <a href="javascript:void(0)" data-tab="trade">我的交易</a>
   <a href="javascript:void(0)" data-tab="profit">收益分析</a>
-  <a href="javascript:void(0)" data-tab="stats">市场统计分析</a>
+  <a href="javascript:void(0)" data-tab="stats">持仓个股市场对比</a>
 </div>
 
 <div class="tab-panel" id="panelPool">
@@ -858,7 +868,7 @@ function switchTab(name) {
   if (name === 'stats') loadMarketStats();
 }
 
-// ---- 市场统计分析：全市场最近 N 个交易日涨跌幅中位数 ----
+// ---- 持仓个股市场对比：全市场最近 N 个交易日涨跌幅中位数 ----
 let _statsLoaded = false;
 function loadMarketStats(force) {
   if (_statsLoaded && !force) return;
@@ -873,8 +883,11 @@ function loadMarketStats(force) {
     }
     _statsLoaded = true;
     asOf.textContent = '最新交易日 ' + fmtDateOpt(d.trade_date);
-    area.innerHTML = '<div class="stats-kpi">'
-      + (d.windows || []).map(w => {
+    const wins = d.windows || [];
+    // 列数与统计区间保持一致（占位列 = 下方表格股票列宽），保证与表格纵向对齐
+    area.innerHTML = '<div class="stats-kpi" style="grid-template-columns:150px repeat('
+      + Math.max(wins.length, 1) + ', 1fr)"><span class="kpi-spacer"></span>'
+      + wins.map(w => {
           const cls = w.median == null ? '' : (w.median >= 0 ? 'pos' : 'neg');
           const val = w.median == null ? (w.insufficient ? '数据不足' : '—')
             : (w.median >= 0 ? '+' : '') + Number(w.median).toFixed(2) + '%';

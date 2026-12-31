@@ -4,6 +4,7 @@
 import pandas as pd
 import os
 import re
+import sys
 import numpy as np
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_industry_tag_merge import merge_tag
@@ -128,40 +129,31 @@ def parse_numeric_value(value):
             return None
         return float(value)
     
-    value = str(value).strip()
+    value = str(value).strip().replace(',', '')
     
     if not value or value.lower() in ['nan', 'none', 'null']:
         return None
     
+    # 提取数字（保留正负号），如 "-0.5万" -> -0.5
+    match = re.search(r'[-+]?\d+(?:\.\d+)?', value)
+    if match is None:
+        return None
+    number = float(match.group())
+    
     # 处理百分比
     if value.endswith('%'):
-        try:
-            num_str = ''.join(filter(lambda x: x.isdigit() or x == '.', value))
-            return float(num_str) / 100
-        except:
-            return None
+        return number / 100
     
     # 处理"亿"单位
     if '亿' in value:
-        try:
-            num_str = ''.join(filter(lambda x: x.isdigit() or x == '.', value))
-            return float(num_str) * 100000000
-        except:
-            return None
+        return number * 100000000
     
     # 处理"万"单位
     if '万' in value:
-        try:
-            num_str = ''.join(filter(lambda x: x.isdigit() or x == '.', value))
-            return float(num_str) * 10000
-        except:
-            return None
+        return number * 10000
     
     # 处理普通数字
-    try:
-        return float(value)
-    except:
-        return None
+    return number
 
 def process_stock_data(df: pd.DataFrame) -> pd.DataFrame:
     """
@@ -318,28 +310,28 @@ def main():
     conn = get_mysql_connection()
     if not conn:
         print("❌ 无法连接数据库")
-        return
+        return 1
     
     try:
         print("\n📁 步骤2: 创建 stock_info_t 表...")
         if not create_stock_info_table(conn):
-            return
+            return 1
         
         print("\n📁 步骤3: 读取股票列表CSV文件夹...")
         df = read_csv_files("股票列表csv")
         if df.empty:
             print("❌ 没有读取到数据")
-            return
+            return 1
         
         print("\n📁 步骤4: 处理股票数据...")
         processed_df = process_stock_data(df)
         if processed_df.empty:
             print("❌ 数据处理失败")
-            return
+            return 1
         
         print("\n📁 步骤5: 写入数据库...")
         if not write_to_db(conn, processed_df):
-            return
+            return 1
         
         print("\n📈 导入结果统计:")
         print("-" * 40)
@@ -352,9 +344,10 @@ def main():
                 print(f"     {industry}: {count} 只")
         
         print("\n🎉 股票信息导入完成！")
+        return 0
     
     finally:
         close_connection(conn)
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

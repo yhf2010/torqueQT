@@ -287,12 +287,15 @@ def main():
                   f"{r['break_ratio']:>7.2f}%   "
                   f"{r['gain']:>7.2f}%")
 
-    # 步骤4: 选股结果入库（便于回测）
+    # 步骤4: 选股结果入库（便于回测）；无结果时清除该策略当天旧记录
+    selection_date = str(df['trade_date'].max())
     if results:
         record_selected_stocks(
             STRATEGY_NAME,
             [{'ts_code': r['ts_code'], 'selected': 1} for r in results],
-            str(df['trade_date'].max()))
+            selection_date)
+    else:
+        record_selected_stocks(STRATEGY_NAME, [], selection_date)
 
     print(f"\n🎉 选股完成！共选出 {len(results)} 只股票")
     close_connection(conn)

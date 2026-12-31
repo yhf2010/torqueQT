@@ -48,7 +48,7 @@ def fetch_margin_data(days=600):
 def insert_data(connection, df):
     if df is None or df.empty:
         print("❌ 没有数据需要插入")
-        return
+        return False
 
     insert_sql = """
     INSERT INTO rzrq_ye_t (
@@ -92,9 +92,11 @@ def insert_data(connection, df):
 
         connection.commit()
         print(f"✅ 数据写入完成: 新增 {count_insert} 条, 更新 {count_update} 条")
+        return True
     except Exception as e:
         print(f"❌ 插入数据失败: {e}")
         connection.rollback()
+        return False
 
 def main():
     print("=" * 80)
@@ -104,15 +106,18 @@ def main():
     connection = get_mysql_connection()
     if not connection:
         print("❌ 数据库连接失败")
-        return
+        return 1
 
     try:
         if not create_table(connection):
-            return
+            return 1
 
         df = fetch_margin_data(days=600)
-        if df is not None:
-            insert_data(connection, df)
+        if df is None or df.empty:
+            print("❌ 没有获取到融资融券数据")
+            return 1
+        if not insert_data(connection, df):
+            return 1
 
     finally:
         close_connection(connection)
@@ -120,6 +125,7 @@ def main():
     print("\n" + "=" * 80)
     print("🎉 任务完成")
     print("=" * 80)
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

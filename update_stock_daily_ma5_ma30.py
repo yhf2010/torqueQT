@@ -112,7 +112,7 @@ def main():
     conn = get_mysql_connection()
     if not conn:
         print("❌ 数据库连接失败")
-        return
+        return 1
 
     try:
         # 获取最新交易日期作为默认值
@@ -134,7 +134,7 @@ def main():
         fetch_start_date = get_fetch_start_date(conn, start_date, need_bars=40)
         if fetch_start_date is None:
             print("❌ 数据库中无可用交易日数据")
-            return
+            return 1
 
         print(f"📅 目标日期范围: {start_date} ~ {end_date}")
         print(f"📅 数据抓取范围: {fetch_start_date} ~ {end_date}（按交易日回看 40 个交易日）")
@@ -142,12 +142,13 @@ def main():
         data = read_stock_data(conn, start_date, end_date, fetch_start_date)
         if data is None or len(data) == 0:
             print("❌ 未读取到数据")
-            return
+            return 1
 
         calculate_ma_and_update(data, conn, start_date, end_date)
+        return 0
     finally:
         close_connection(conn)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

@@ -221,6 +221,34 @@ CREATE TABLE IF NOT EXISTS `exchange_market_overview_t` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `find_similar_result_t`
+--
+
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE IF NOT EXISTS `find_similar_result_t` (
+  `batch_no` varchar(64) NOT NULL COMMENT '批次号(一次运行)',
+  `script` varchar(120) NOT NULL COMMENT '选股脚本文件名',
+  `strategy_name` varchar(120) NOT NULL COMMENT '策略名称',
+  `template_code` varchar(16) DEFAULT NULL COMMENT '模版股票代码',
+  `template_name` varchar(50) DEFAULT NULL COMMENT '模版股票名称',
+  `start_date` varchar(10) DEFAULT NULL COMMENT '查询开始日期',
+  `end_date` varchar(10) DEFAULT NULL COMMENT '查询结束日期',
+  `result_date` varchar(8) DEFAULT NULL COMMENT '结果交易日',
+  `threshold` varchar(24) DEFAULT NULL COMMENT '相似度阈值',
+  `ts_code` varchar(12) NOT NULL COMMENT '股票代码',
+  `stock_name` varchar(50) DEFAULT NULL COMMENT '股票名称',
+  `similarity` float DEFAULT NULL COMMENT '相似度(0~1)',
+  `rank_no` int DEFAULT NULL COMMENT '批次内排名',
+  `is_template` tinyint NOT NULL DEFAULT '0' COMMENT '是否模版股票本身',
+  `industry` varchar(120) DEFAULT NULL COMMENT '行业分类',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`batch_no`,`ts_code`),
+  KEY `idx_script_created` (`script`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='以股选股批次结果表';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `index_breadth_daily_t`
 --
 
@@ -349,6 +377,9 @@ CREATE TABLE IF NOT EXISTS `my_stock_t` (
   `buy_price` decimal(10,3) DEFAULT NULL COMMENT '买入价格',
   `strategy_name` varchar(128) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '入选策略名称',
   `note` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '备注',
+  `is_top` tinyint(1) NOT NULL DEFAULT '0' COMMENT '是否置顶：1置顶 0普通',
+  `top_time` datetime DEFAULT NULL COMMENT '置顶时间（置顶行按此倒序）',
+  `tag` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '股票标签：短线波段/中线观察/长线慢买，默认空',
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`id`),
@@ -903,23 +934,6 @@ CREATE TABLE IF NOT EXISTS `user_stock_trade_t` (
   KEY `idx_account_code_date` (`account`,`ts_code`,`trade_date`),
   KEY `idx_code_date_type` (`ts_code`,`trade_date`,`trade_type`)
 ) ENGINE=InnoDB AUTO_INCREMENT=44 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户股票买卖记录';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Table structure for table `stock_vol_price_feature_t`
---
-
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE IF NOT EXISTS `stock_vol_price_feature_t` (
-  `ts_code` varchar(20) NOT NULL COMMENT '股票代码',
-  `trade_date` varchar(8) NOT NULL COMMENT '交易日 YYYYMMDD',
-  `is_volume_surge` tinyint NOT NULL DEFAULT 0 COMMENT '是否放量：当日成交额>前10个交易日平均成交额*1.5 为1否则0',
-  `is_up` tinyint NOT NULL DEFAULT 0 COMMENT '是否上涨：当日收盘价>开盘价 为1否则0',
-  `update_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '数据更新时间',
-  PRIMARY KEY (`ts_code`,`trade_date`),
-  KEY `idx_trade_date` (`trade_date`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='个股量价趋势特征日表';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

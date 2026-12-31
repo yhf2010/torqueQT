@@ -112,7 +112,7 @@ def insert_index_data(connection, df):
     :param df: 包含指数数据的DataFrame
     """
     if df.empty:
-        return
+        return False
     
     insert_sql = """
     INSERT INTO index_daily_t (
@@ -141,9 +141,11 @@ def insert_index_data(connection, df):
             cursor.executemany(insert_sql, data)
         connection.commit()
         print(f"✅ 成功插入/更新 {len(df)} 条指数数据")
+        return True
     except Exception as e:
         print(f"❌ 插入数据失败: {e}")
         connection.rollback()
+        return False
 
 def main():
     """
@@ -169,24 +171,29 @@ def main():
     connection = get_mysql_connection()
     if not connection:
         print("❌ 数据库连接失败，退出程序")
-        return
+        return 1
     
     try:
         # 创建表
         create_index_daily_table(connection)
         
         # 遍历指数列表，获取数据并写入数据库
+        ok_cnt = 0
         for ts_code in INDEX_CODES:
             df = get_index_daily(ts_code, start_date, end_date, limit=6000)
-            if not df.empty:
-                insert_index_data(connection, df)
+            if not df.empty and insert_index_data(connection, df):
+                ok_cnt += 1
+        if ok_cnt == 0:
+            print("❌ 所有指数均未获取到数据（请检查数据源/Token 权限）")
+            return 1
         
         print("\n" + "=" * 60)
-        print("✅ 所有指数数据更新完成！")
+        print(f"✅ 所有指数数据更新完成！成功 {ok_cnt}/{len(INDEX_CODES)} 个指数")
         print("=" * 60)
+        return 0
         
     finally:
         close_connection(connection)
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

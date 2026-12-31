@@ -217,14 +217,14 @@ def main():
         valid_codes = get_valid_stock_codes(conn)
         if not valid_codes:
             print("❌ 没有找到股票代码，程序退出")
-            return
+            return 1
         print(f"   ✅ 共读取到 {len(valid_codes)} 个有效股票代码")
 
         print("\n📅 步骤3: 获取交易日列表...")
         trade_dates = get_trade_dates(start_date, end_date)
         if not trade_dates:
             print("❌ 日期范围内没有交易日，程序退出")
-            return
+            return 1
         print(f"   ✅ 共 {len(trade_dates)} 个交易日: {trade_dates[0]} ~ {trade_dates[-1]}")
 
         total_rows = 0
@@ -253,9 +253,18 @@ def main():
 
         print("\n🎉 股票日线数据更新完成！")
 
+        # 全部交易日都失败（数据源不可用）时返回非 0，交给调用方（回补脚本/定时任务）重试
+        if error_count >= len(trade_dates):
+            print("❌ 所有交易日均处理失败，请检查数据源后重试")
+            return 1
+        if total_rows == 0:
+            print("❌ 未写入任何行情数据，请检查数据源后重试")
+            return 1
+        return 0
+
     finally:
         close_connection(conn)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

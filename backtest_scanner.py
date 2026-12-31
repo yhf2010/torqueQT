@@ -56,7 +56,7 @@ STRATEGY_REGISTRY = {
     '放量涨停回调选股': {
         'module': 'select_limitup_1d',
         'analyze': 'analyze_stocks',
-        'min_lookback': 5,
+        'min_lookback': 20,   # 需要 10 日选股窗口 + 大涨日前 10 日均额
         'type': 'list',  # 输入 list[dict]
         'label': '放量涨停回调选股',
     },
@@ -74,34 +74,12 @@ STRATEGY_REGISTRY = {
         'type': 'list',
         'label': '2浪日线选股',
     },
-    'V形反转选股': {
-        'module': 'select_v_reverse',
-        'analyze': 'analyze_stocks',
-        'min_lookback': 250,
-        'type': 'list',
-        'label': 'V形反转选股',
-    },
-    'MA30MA5缠绕选股': {
-        'module': 'select_ma30_ma5_entwine',
-        'analyze': 'analyze_for_backtest',
-        # 切片内 MA5/MA30 需自算：30 根预热 + 30 个有效偏离值（C4），C3 再要 10 根
-        'min_lookback': 60,
-        'type': 'list',
-        'label': 'MA30MA5缠绕选股',
-    },
-    '30日均线斜率选股': {
-        'module': 'select_ma30_xielv',
+    '40日ma30走平选股': {
+        'module': 'select_ma30_smooth_40d',
         'analyze': 'analyze_for_backtest',
         'min_lookback': 70,   # MIN_BARS = MA_PERIOD(30) + SLOPE_WINDOW(40)
         'type': 'df',
-        'label': '30日均线斜率选股',
-    },
-    '波浪理论2浪末/3浪初': {
-        'module': 'select_wave23_scanner',
-        'analyze': 'analyze_for_backtest',
-        'min_lookback': 120,   # MAX_KLINES（识别下限 MIN_KLINES=60 根）
-        'type': 'df',
-        'label': '波浪理论2浪末/3浪初',
+        'label': '40日ma30走平选股',
     },
 }
 
@@ -375,12 +353,15 @@ def _invoke(func, data, target_date):
     return func(data)
 
 
-def _call_analyze(strategy_name, data_slice, target_date=None):
+def _call_analyze(strategy_name, data_slice, target_date=None, errors=None):
     """动态调用策略 analyze 函数，兼容 DataFrame 和 list[dict] 两种输入。
 
     关键：策略 analyze 函数内部常调用 get_target_date() / get_trade_date()
     返回"今天"，扫描模式下需要替换为当前扫描日期 target_date。
     这里通过猴子补丁覆盖模块级函数。
+
+    errors：可选列表，策略加载/执行失败时追加
+            {'strategy', 'trade_date', 'error'}，避免异常被静默当成「0 只」。
 
     返回 list[dict]，每个元素至少含 ts_code, stock_name。
     """
@@ -393,6 +374,9 @@ def _call_analyze(strategy_name, data_slice, target_date=None):
         func = getattr(mod, reg['analyze'])
     except (ImportError, AttributeError) as e:
         print(f"⚠️ 加载策略 {strategy_name} 失败: {e}")
+        if errors is not None:
+            errors.append({'strategy': strategy_name, 'trade_date': target_date,
+                           'error': f'加载策略失败: {e}'})
         return []
 
     # 猴子补丁：覆盖模块中的日期函数，让策略以 target_date 为"今天"
@@ -418,6 +402,9 @@ def _call_analyze(strategy_name, data_slice, target_date=None):
             result = _invoke(func, records or [], target_date)
     except Exception as e:
         print(f"⚠️ 策略 {strategy_name} analyze 执行异常: {e}")
+        if errors is not None:
+            errors.append({'strategy': strategy_name, 'trade_date': target_date,
+                           'error': f'{type(e).__name__}: {e}'})
         return []
     finally:
         # 恢复被猴子补丁覆盖的日期函数
@@ -472,6 +459,7 @@ def _scan_month_task(task):
             name_map = {}
 
     records = []
+    errors = []
     try:
         if conn:
             with conn.cursor() as cur:
@@ -479,12 +467,12 @@ def _scan_month_task(task):
         else:
             window_df = _load_window(feed, None, load_start, chunk_end, name_map)
         if window_df.empty:
-            return records
+            return records, errors
         for d in month_dates:
             slice_df = _slice_for_date(window_df, load_start, d, lookback_days)
             if slice_df.empty:
                 continue
-            for q in _call_analyze(strategy_name, slice_df, d):
+            for q in _call_analyze(strategy_name, slice_df, d, errors):
                 records.append({
                     'ts_code': q['ts_code'],
                     'stock_name': q.get('stock_name') or name_map.get(q['ts_code'], ''),
@@ -494,11 +482,11 @@ def _scan_month_task(task):
     finally:
         if conn:
             close_connection(conn)
-    return records
+    return records, errors
 
 
 def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
-                  data_dir=None, workers=1):
+                  data_dir=None, workers=1, errors=None):
     """扫描指定策略在日期范围内的选股记录。
 
     参数：
@@ -517,6 +505,7 @@ def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
     reg = STRATEGY_REGISTRY.get(strategy_name)
     if not reg:
         return {'error': f'未注册的策略: {strategy_name}'}
+    errors = [] if errors is None else errors
 
     trade_dates = get_trade_dates(start_date, end_date)
     if not trade_dates:
@@ -547,8 +536,9 @@ def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
         from concurrent.futures import ProcessPoolExecutor
         print(f"  并行进程: {workers}（{len(tasks)} 个自然月分块）")
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            for task, chunk_records in zip(tasks, pool.map(_scan_month_task, tasks)):
+            for task, (chunk_records, chunk_errors) in zip(tasks, pool.map(_scan_month_task, tasks)):
                 all_records.extend(chunk_records)
+                errors.extend(chunk_errors)
                 done += len(task[1])
                 if progress_cb and bool(progress_cb(done, total, task[1][-1])):
                     print(f"  ⛔ 扫描已被取消，已扫描 {done}/{total}")
@@ -583,7 +573,7 @@ def scan_strategy(strategy_name, start_date, end_date, progress_cb=None,
                 # 切片：只保留 lookback 窗口内、且不晚于当日的数据（模拟"当日收盘执行"）
                 slice_df = _slice_for_date(window_df, load_start, d, lookback_days)
                 if not slice_df.empty:
-                    for q in _call_analyze(strategy_name, slice_df, d):
+                    for q in _call_analyze(strategy_name, slice_df, d, errors):
                         all_records.append({
                             'ts_code': q['ts_code'],
                             'stock_name': q.get('stock_name') or name_map.get(q['ts_code'], ''),

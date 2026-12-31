@@ -146,26 +146,28 @@ def main():
     codes = get_stock_index_codes()
     if not codes:
         print("❌ 没有获取到股指代码，退出程序")
-        return
+        return 1
     
     connection = get_mysql_connection()
     if not connection:
         print("❌ 数据库连接失败，退出程序")
-        return
+        return 1
     
     try:
         if not create_table(connection):
-            return
+            return 1
         
-        if not truncate_table(connection):
-            return
-        
+        # 先拉取、后清表：拉取失败时保留原有历史数据，避免回补把指数行情清空
         df = fetch_index_data(codes)
         if df is None or df.empty:
-            print("❌ 没有获取到任何数据")
-            return
+            print("❌ 没有获取到任何数据（已保留原有数据）")
+            return 1
         
-        insert_data(connection, df)
+        if not truncate_table(connection):
+            return 1
+        
+        if not insert_data(connection, df):
+            return 1
         
     finally:
         close_connection(connection)
@@ -173,6 +175,7 @@ def main():
     print("\n" + "=" * 80)
     print("🎉 股指日数据更新完成!")
     print("=" * 80)
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

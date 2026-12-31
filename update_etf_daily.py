@@ -258,11 +258,11 @@ def main():
     connection = get_mysql_connection()
     if not connection:
         print("❌ 数据库连接失败")
-        return
+        return 1
 
     try:
         if not create_tables(connection):
-            return
+            return 1
 
         # 1. 更新 ETF 基础信息（1次接口调用）
         print("\n[1/2] 拉取 ETF 基础信息...")
@@ -273,7 +273,7 @@ def main():
         trade_dates = get_trade_dates(start_date, end_date)
         if not trade_dates:
             print(f"\n❌ {start_date} ~ {end_date} 内无交易日")
-            return
+            return 1
         etf_codes = get_etf_codes(connection)
         print(f"\n[2/2] 批量拉取 ETF 日线行情: {start_date} ~ {end_date}，"
               f"共 {len(trade_dates)} 个交易日（ETF 基础表 {len(etf_codes)} 只）...")
@@ -289,13 +289,18 @@ def main():
 
         print(f"\n✅ ETF 日线批量更新完成: {ok_days}/{len(trade_dates)} 个交易日有数据, "
               f"共 {total_rows} 条记录")
+        # 整段区间一条都没写入 → 视为数据源异常，交给调用方重试
+        if total_rows == 0:
+            print("❌ 区间内未写入任何 ETF 数据，请检查数据源后重试")
+            return 1
     finally:
         close_connection(connection)
 
     print("\n" + "=" * 80)
     print("🎉 ETF 数据更新任务完成")
     print("=" * 80)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)

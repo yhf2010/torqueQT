@@ -11,18 +11,19 @@
     处理组（无区间参数）  ：报表与选股策略，取库内最新数据计算
 
 用法:
-    python run_update_history.py                         # 默认按 200/30/3 天分组回补
-    python run_update_history.py --long-days 200 --mid-days 30 --short-days 3
-    python run_update_history.py --end 20251210          # 指定结束日期
-    python run_update_history.py --trade-days            # 按交易日回溯
-    python run_update_history.py --days 300              # 兼容旧调用：三组统一用 300 天
-    python run_update_history.py --start 20250101 --end 20251210   # 指定精确区间（覆盖分组）
-    python run_update_history.py --only update_stock_daily.py,update_etf_daily.py
-    python run_update_history.py --skip update_stock_sharehold_top10.py
-    python run_update_history.py --fail-fast             # 任一步失败立即停止（默认失败继续）
-    python run_update_history.py --retry-interval 180    # 单步失败每 3 分钟重试直至成功（默认）
-    python run_update_history.py --retry-interval 0      # 关闭重试，失败即跳过
-    python run_update_history.py --dry-run               # 只打印执行计划
+    python backfill_history_data.py                         # 默认按 200/30/3 天分组回补
+    python backfill_history_data.py --long-days 200 --mid-days 30 --short-days 3
+    python backfill_history_data.py --end 20251210          # 指定结束日期
+    python backfill_history_data.py --trade-days            # 按交易日回溯
+    python backfill_history_data.py --days 300              # 兼容旧调用：三组统一用 300 天
+    python backfill_history_data.py --start 20250101 --end 20251210   # 指定精确区间（覆盖分组）
+    python backfill_history_data.py --only update_stock_daily.py,update_etf_daily.py
+    python backfill_history_data.py --skip update_stock_sharehold_top10.py
+    python backfill_history_data.py --fail-fast             # 任一步失败立即停止（默认失败继续）
+    python backfill_history_data.py --retry-interval 180    # 单步失败每 3 分钟重试直至成功（默认）
+    python backfill_history_data.py --max-retries 3        # 单步最多尝试 3 次，仍失败则记为 FAIL
+    python backfill_history_data.py --retry-interval 0      # 关闭重试，失败即跳过
+    python backfill_history_data.py --dry-run               # 只打印执行计划
 """
 
 import argparse
@@ -112,8 +113,6 @@ def build_steps():
              lambda c: ["--start", c.start_short, "--end", c.end], bucket="short"),
         Step("update_index_breadth.py", "核心宽基成分股涨跌统计",
              lambda c: [c.breadth_days], "参数为最近 N 个交易日", bucket="short"),
-        Step("update_stock_vol_price_feature.py", "个股量价趋势特征（放量/上涨）",
-             lambda c: ["--start", c.start_short, "--end", c.end], bucket="short"),
 
         # ── 处理组：数据处理脚本（取最新数据，无区间参数）──────────────────
         Step("report_market_overview_metrix.py", "大盘概览指标报表",
@@ -128,7 +127,7 @@ def build_steps():
              lambda c: [], bucket=None),
         Step("select_bottom_bounce.py", "底部反弹选股策略",
              lambda c: [], bucket=None),
-        Step("select_ma30_xielv.py", "30日均线斜率选股策略",
+        Step("select_ma30_smooth_40d.py", "40日ma30走平选股策略",
              lambda c: [], bucket=None),
     ]
 
@@ -271,6 +270,8 @@ def main():
                         help="单步超时秒数（0=不限制）")
     parser.add_argument("--retry-interval", type=int, default=180,
                         help="单步失败后的重试间隔秒数（默认 180；0=不重试）")
+    parser.add_argument("--max-retries", type=int, default=0,
+                        help="单步最多尝试次数（默认 0=一直重试直至成功）")
     parser.add_argument("--python", default=sys.executable,
                         help="执行脚本所用 Python 解释器（默认当前解释器）")
     parser.add_argument("--dry-run", action="store_true", help="只打印执行计划")
@@ -340,7 +341,7 @@ def main():
         child_env["PYTHONUTF8"] = "1"
 
         # 单步失败重试：默认每 --retry-interval 秒（180s）重试直至成功；
-        # --fail-fast 或 --retry-interval 0 时失败即停止本步重试。
+        # --fail-fast、--retry-interval 0 或达到 --max-retries 时停止重试。
         step_started = time.time()
         attempt = 0
         while True:
@@ -349,6 +350,9 @@ def main():
             if code == 0:
                 break
             if args.fail_fast or args.retry_interval <= 0:
+                break
+            if args.max_retries and attempt >= args.max_retries:
+                print(f"    ⏹ 已尝试 {attempt} 次（--max-retries={args.max_retries}），停止重试")
                 break
             tail = tail_file(log_path)
             if tail:

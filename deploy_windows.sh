@@ -268,7 +268,7 @@ import pymysql
 
 db, ddl_path, pwd = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(ddl_path, encoding='utf-8').read()
-blocks = re.findall(r'CREATE TABLE `([^`]+)` \((.*?)\n\) ENGINE=([^;]*);', text, re.S)
+blocks = re.findall(r'CREATE TABLE (?:IF NOT EXISTS )?`([^`]+)` \((.*?)\n\) ENGINE=([^;]*);', text, re.S)
 if not blocks:
     print('[schema] 未能从 DDL 解析到建表语句')
     sys.exit(1)
@@ -276,6 +276,7 @@ if not blocks:
 conn = pymysql.connect(host='127.0.0.1', port=3306, user='root', password=pwd,
                        database=db, charset='utf8mb4', autocommit=True)
 created = added = 0
+seeds = []
 try:
     with conn.cursor() as cur:
         for table, body, tail in blocks:
@@ -297,9 +298,14 @@ try:
                     continue
                 cur.execute("ALTER TABLE `%s` ADD COLUMN `%s` %s" % (table, col, definition))
                 added += 1
+        # 执行 DDL 中的种子数据（INSERT IGNORE），保持 DDL 为表结构与初始数据的唯一来源
+        seeds = re.findall(r'INSERT IGNORE INTO `[^`]+`[^;]*;', text)
+        for stmt in seeds:
+            cur.execute(stmt)
 finally:
     conn.close()
-print('[schema] 解析 %d 张表：新建 %d 张，补字段 %d 个' % (len(blocks), created, added))
+print('[schema] 解析 %d 张表：新建 %d 张，补字段 %d 个，执行种子 %d 条'
+      % (len(blocks), created, added, len(seeds)))
 PYEOF
 ok "数据表结构同步完成"
 
@@ -371,19 +377,19 @@ ok "数据初始化完成"
 # ============================ 6. 回补历史数据 ============================
 echo
 log "==================== 步骤 6/8: 回补最近 ${BACKFILL_DAYS} 天历史数据 ===================="
-# 通过 run_update_history.py 按依赖顺序调用各 update_xx.py；失败不阻断部署
+# 通过 backfill_history_data.py 按依赖顺序调用各 update_xx.py；失败不阻断部署
 if ! [[ "${BACKFILL_DAYS}" =~ ^[0-9]+$ ]]; then
     warn "BACKFILL_DAYS=${BACKFILL_DAYS} 不是有效数字，跳过历史数据回补"
 elif [[ "${BACKFILL_DAYS}" -le 0 ]]; then
     warn "BACKFILL_DAYS=${BACKFILL_DAYS}，跳过历史数据回补"
 else
     log "开始回补（耗时较长，日志见 ${INSTALL_DIR}/backfill_logs）..."
-    if PYTHONIOENCODING=utf-8 "${VENV_PY}" "${INSTALL_DIR}/run_update_history.py" \
+    if PYTHONIOENCODING=utf-8 "${VENV_PY}" "${INSTALL_DIR}/backfill_history_data.py" \
         --days "${BACKFILL_DAYS}"; then
         ok "历史数据回补完成（日志: ${INSTALL_DIR}/backfill_logs）"
     else
         warn "历史数据回补存在失败步骤，不阻断部署；可稍后手动重跑："
-        warn "  PYTHONIOENCODING=utf-8 ${VENV_PY} ${INSTALL_DIR}/run_update_history.py --days ${BACKFILL_DAYS}"
+        warn "  PYTHONIOENCODING=utf-8 ${VENV_PY} ${INSTALL_DIR}/backfill_history_data.py --days ${BACKFILL_DAYS}"
     fi
 fi
 
@@ -467,12 +473,12 @@ echo "  启动应用:      MSYS_NO_PATHCONV=1 schtasks /Run /TN ${TASK_APP}"
 echo "  停止应用:      MSYS_NO_PATHCONV=1 schtasks /End /TN ${TASK_APP}"
 echo "  查看日志:      tail -f ${INSTALL_DIR}/logs/app.log"
 echo "  手动跑定时任务: \"%CD%\\.venv\\Scripts\\python.exe\" run_daily_stock_tasks.py"
-echo "  回补历史数据:    PYTHONIOENCODING=utf-8 ${INSTALL_DIR}/.venv/Scripts/python.exe ${INSTALL_DIR}/run_update_history.py --days 300"
+echo "  回补历史数据:    PYTHONIOENCODING=utf-8 ${INSTALL_DIR}/.venv/Scripts/python.exe ${INSTALL_DIR}/backfill_history_data.py --days 300"
 echo
 echo -e "${C_YELLOW}注意事项:${C_NC}"
 echo "  1. 登录账号: luckboy / luckboy123"
 echo "  2. MySQL root 密码需与脚本配置一致（默认 ${MYSQL_ROOT_PASSWORD}）"
 echo "  3. 首次运行定时任务需联网拉取 tushare/akshare 数据"
 echo "  4. 重复执行本脚本不会清空已有数据（缺表建表、缺列补列）"
-echo "  5. 步骤 6 会用 run_update_history.py 回补最近 ${BACKFILL_DAYS} 天数据（较耗时）；"
+echo "  5. 步骤 6 会用 backfill_history_data.py 回补最近 ${BACKFILL_DAYS} 天数据（较耗时）；"
 echo "     BACKFILL_DAYS=0 bash deploy_windows.sh 可跳过"

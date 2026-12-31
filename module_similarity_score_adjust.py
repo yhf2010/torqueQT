@@ -11,8 +11,7 @@
   - ma5 / ma30 / close 均取自 stock_daily_t 同日字段，任一缺失则不触发该条规则；
   - 扣减为相对扣减：最终分 = 基础分 × (1 − 0.05 × 命中条数)。
 
-被 find_ma5_shape_similar.py / find_dtw_vol_price_similar.py /
-find_cosine_vol_price_similar.py 共用。
+被 find_ma5_shape_similar.py 使用。
 """
 
 from typing import Dict, Iterable, Optional

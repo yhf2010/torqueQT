@@ -268,6 +268,37 @@ def _fetch_stock_name_map(cursor, ts_codes):
     return name_map
 
 
+def _ensure_schema(conn):
+    """建表与补列（DDL 在 MySQL 中会隐式提交）单独执行并提交。
+
+    必须与「删除旧结果 + 写入新结果」的数据事务分开：若 DDL 混在数据事务里，
+    隐式提交会让 DELETE 提前落盘，后续写入失败时 rollback 无法恢复已删除数据。
+    """
+    with conn.cursor() as cursor:
+        cursor.execute(CREATE_TABLE_SQL)
+        _ensure_stock_name_column(cursor)
+        _ensure_similarity_column(cursor)
+        _ensure_industry_column(cursor)
+        _ensure_template_stock_name_column(cursor)
+    conn.commit()
+
+
+def _remove_strategy_rows(cursor, strategy, selection_date):
+    """从当天记录中剥离本策略名：行内还有其它策略时保留该行，剥离后为空才删行。
+
+    这样重跑单个策略不会连带删除同交易日被其它策略选中的记录与已回填指标。
+    """
+    cursor.execute(
+        "UPDATE strategy_selected_stock_daily_t SET strategy = TRIM(BOTH ',' FROM "
+        "REPLACE(CONCAT(',', strategy, ','), CONCAT(',', %s, ','), ',')) "
+        "WHERE selected_date = %s AND FIND_IN_SET(%s, strategy) > 0",
+        (strategy, selection_date, strategy))
+    cursor.execute(
+        "DELETE FROM strategy_selected_stock_daily_t "
+        "WHERE selected_date = %s AND strategy = ''",
+        (selection_date,))
+
+
 def record_selected_stocks(strategy, rows, selection_date):
     """选股结果入库 strategy_selected_stock_daily_t（便于回测）。
 
@@ -275,6 +306,7 @@ def record_selected_stocks(strategy, rows, selection_date):
       strategy       策略名，如 '2wave_daily'、'turn_bottom'
       rows           [{'ts_code': '600000.SH', 'selected': 1,
                        'stock_name': '浦发银行'(可选)}, ...]
+                     传空列表表示「当天该策略选出 0 只」，仅清理本策略旧记录
       selection_date 选股目标日 'YYYYMMDD'（取数据中最新交易日）
 
     股票名称解析优先级：rows 中显式传入的 'stock_name' > stock_info_t 按
@@ -284,26 +316,28 @@ def record_selected_stocks(strategy, rows, selection_date):
     template_stock_name（模版股票名称）直接取 rows 中的 'template_stock_name'，
     由以股选股脚本传入其目标股票名称。
     主键冲突时将该策略追加到 strategy 字段（逗号分隔，已存在不重复追加）。
+
+    事务边界：建表/补列先以独立事务提交（见 _ensure_schema），
+    随后「剥离本策略旧记录 + 批量写入新记录」在同一事务内完成，
+    保证写入失败时旧结果不会被删除（整体回滚）。
     """
-    if not rows or not strategy or not selection_date:
+    if not strategy or not selection_date:
         return
+    rows = rows or []
     conn = get_mysql_connection()
     if not conn:
         print("❌ 选股结果入库失败：数据库连接失败")
         return
     try:
+        _ensure_schema(conn)
         with conn.cursor() as cursor:
-            cursor.execute(CREATE_TABLE_SQL)
-            _ensure_stock_name_column(cursor)
-            _ensure_similarity_column(cursor)
-            _ensure_industry_column(cursor)
-            _ensure_template_stock_name_column(cursor)
-            # 先清除同策略同交易日的旧记录，避免条件变更后残留
-            # 注意：strategy 字段是逗号拼接的多策略名，需用 FIND_IN_SET 匹配包含
-            cursor.execute(
-                "DELETE FROM strategy_selected_stock_daily_t "
-                "WHERE selected_date = %s AND FIND_IN_SET(%s, strategy) > 0",
-                (selection_date, strategy))
+            # 先剥离本策略在当天的旧记录（保留其它策略共选的行），避免条件变更后残留
+            _remove_strategy_rows(cursor, strategy, selection_date)
+            if not rows:
+                conn.commit()
+                print(f"✅ 当天无选股结果: strategy={strategy} selected_date={selection_date} "
+                      f"（已清除该策略旧记录）")
+                return
             codes = [r.get('ts_code') for r in rows]
             name_map = _fetch_stock_name_map(cursor, codes)
             industry_map = _fetch_industry_map(cursor, codes)

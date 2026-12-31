@@ -13,9 +13,9 @@
 断点续跑：已存在且非空的月份文件默认跳过，加 --overwrite 强制重新生成。
 
 用法:
-    python get_index_data_train.py                    # 拉取 20160105~20261228 全量
-    python get_index_data_train.py --overwrite        # 全部重新生成
-    python get_index_data_train.py --start 20261201 --end 20261228   # 只跑指定区间
+    python pull_index_history_data_as_csv.py                    # 拉取 20160105~20261228 全量
+    python pull_index_history_data_as_csv.py --overwrite        # 全部重新生成
+    python pull_index_history_data_as_csv.py --start 20261201 --end 20261228   # 只跑指定区间
 """
 
 import argparse

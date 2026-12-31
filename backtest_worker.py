@@ -117,14 +117,24 @@ def main():
         return _should_stop()
 
     try:
-        # 1. 扫描策略选股记录
+        # 1. 扫描策略选股记录（errors 收集策略加载/执行异常，避免静默当成「0 只」）
+        scan_errors = []
         scan_result = scan_strategy(args.strategy, args.start, args.end,
-                                    progress_cb=_progress_cb)
+                                    progress_cb=_progress_cb, errors=scan_errors)
         if isinstance(scan_result, dict) and scan_result.get('cancelled'):
             finish_backtest_task(args.task_id, 'stopped', error='任务已停止')
             return 0
         if isinstance(scan_result, dict) and scan_result.get('error'):
             raise RuntimeError(scan_result['error'])
+        if scan_errors:
+            first = scan_errors[0]
+            msg = ('策略分析失败 %d 次，首个错误（%s / %s）：%s'
+                   % (len(scan_errors), first.get('trade_date'),
+                      first.get('strategy'), first.get('error')))
+            if not scan_result:
+                # 全区间没有任何成功分析：判为失败，避免前端显示「回测完成、0 只」
+                raise RuntimeError(msg)
+            print('⚠️ ' + msg + '（其余日期仍有选股结果，继续计算）')
 
         # 扫描结束到开始计算之间也响应停止
         if _should_stop():
@@ -147,6 +157,8 @@ def main():
                 save_error = save_info.get('error', '')
         result['strategy_file'] = args.strategy_file
         result['saved'] = saved
+        if scan_errors:
+            result['analyze_errors'] = len(scan_errors)
         if save_error:
             result['save_error'] = save_error
 

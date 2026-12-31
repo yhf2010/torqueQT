@@ -4,18 +4,21 @@
 """
 选股策略: 放量涨停回调选股
 
-读取 stock_daily_t 最近 10 个交易日数据和 stock_daily_basic_info_t 最近 10 个交易日数据，
-用 ts_code 和 trade_date 关联，选出满足以下条件的股票：
-1. 记最近一个交易日为A日，要求A日总市值 total_mv >= 100亿，且A日成交额 > 5亿
-2. 最近10个交易日至少有1个交易日涨幅 (close - 前一日close) / 前一日close × 100% > 9.5%，记录为B日
-3. B日距离A日至少有3个交易日（不含B日）；且B日次日至A日（含A日）每个交易日涨跌幅绝对值 < 5%
-4. 最近3个交易日 ma5 > ma30
-5. 最近10个交易日中，阳线数 >= 4，且阳线平均成交量大于阴线平均成交量的1.5倍
-   （阳线=close>open，阴线=close<open，平盘不计入；无阴线时量比条件自动满足）
+读取 stock_daily_t 最近 20 个交易日行情（近 10 日选股窗口 + 大涨日之前 10 日均额所需数据），
+用 ts_code + trade_date 关联 stock_daily_basic_info_t 取总市值，用 ts_code 关联 stock_info_t 取股票名称，
+选出满足以下条件的股票：
+1. 前置条件：A 日（最近交易日）总市值 > 100 亿（1,000,000 万元）。
+2. 近 10 个交易日（窗口）内出现一次「放量大涨」，记为 B 日：
+   - 涨幅门槛：主板（沪市 60x、深市 00x）> 8%；科创板/创业板（688/689/300/301）> 10%；
+   - B 日成交额 > 5 亿（amount 单位千元，×1000 为元）；
+   - B 日成交额 ≥ B 日之前（不含当日）10 个交易日平均成交额的 2 倍。
+3. B 日之后至少有 3 个交易日，且这些交易日每日涨跌幅绝对值 ≤ 5%。
+4. A 日（窗口最后一日）为该股的目标交易日（当天有行情）。
 
 选股结果写入 strategy_selected_stock_daily_t 表（便于回测）。
 """
 
+import argparse
 import os
 import sys
 from datetime import datetime, timedelta
@@ -32,15 +35,17 @@ STRATEGY_NAME='放量涨停回调选股'
 
 
 # ---------- 策略参数 ----------
-LOOKBACK_DAYS = 10              # 数据读取窗口（最近交易日数）
-MIN_MARKET_CAP_WAN = 1_000_000  # A日总市值下限（万元）= 100亿
-MIN_AMOUNT_YI = 5.0             # 最新日成交额下限（亿元，amount单位千元）
-SURGE_PCT = 9.5                 # B日单日涨幅阈值（%）
-MIN_GAP_DAYS = 3                # B日距A日最少交易日数（不含B日）
-PULLBACK_ABS_PCT = 5.0          # B日次日~A日单日涨跌幅绝对值上限（%）
-RECENT_MA_DAYS = 3              # 最近需满足 ma5 > ma30 的交易日数
-MIN_YANG_DAYS = 4               # 窗口内阳线最少根数
-YANG_VOL_RATIO = 1.5            # 阳线平均成交量 / 阴线平均成交量 下限
+WINDOW_DAYS = 10              # 选股窗口：大涨日须落在最近 10 个交易日内
+MIN_TOTAL_MV_WAN = 1_000_000  # A日总市值下限（万元）= 100亿
+PRIOR_AVG_DAYS = 10           # 大涨日之前用于计算平均成交额的交易日数（不含当日）
+READ_DAYS = WINDOW_DAYS + PRIOR_AVG_DAYS   # 数据读取窗口（最近 20 个交易日）
+SURGE_PCT_MAIN = 8.0          # 主板大涨日涨幅阈值（%）
+SURGE_PCT_GROWTH = 10.0       # 科创板/创业板大涨日涨幅阈值（%）
+VOL_MULTIPLE = 2.0            # 大涨日成交额 / 前 10 日均额 下限
+MIN_SURGE_AMOUNT_YI = 5.0     # 大涨日成交额下限（亿元，amount 单位千元）
+MIN_GAP_DAYS = 3              # 大涨日之后至少的交易日数
+MAX_AFTER_ABS_PCT = 5.0       # 大涨日之后单日涨跌幅绝对值上限（%）
+MIN_BARS = PRIOR_AVG_DAYS + MIN_GAP_DAYS + 1   # 有效交易日下限（14 日）
 
 
 # ---------- 工具函数 ----------
@@ -50,6 +55,13 @@ def get_target_date():
     if 0 <= now.hour < 15:
         return (now - timedelta(days=1)).strftime('%Y%m%d')
     return now.strftime('%Y%m%d')
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='放量涨停回调选股')
+    parser.add_argument('--target-date', '--as-of', dest='target_date', default=None,
+                        help='选股目标日 YYYYMMDD，缺省取最近交易日')
+    return parser.parse_args(argv)
 
 
 def get_last_n_trade_dates(target_date, n):
@@ -67,132 +79,109 @@ def get_last_n_trade_dates(target_date, n):
     return opens
 
 
+def surge_threshold(ts_code):
+    """涨幅门槛：科创板（688/689）与创业板（300/301）为 10%，其余（主板）为 8%。"""
+    code = str(ts_code).split('.')[0]
+    if code.startswith(('688', '689', '300', '301')):
+        return SURGE_PCT_GROWTH
+    return SURGE_PCT_MAIN
+
+
 # ---------- 灵活过滤条件（STOCK_FILTERS 注册表，参考 find_ma5_shape_similar.py） ----------
 # 过滤函数入参为 build_context(...) 生成的单只股票特征上下文，返回 True=通过。
 
 def build_context(ts_code, stock_name, records, target_date):
-    """计算单只股票的放量涨停回调特征上下文。records 已按日期升序、剔除 close<=0 脏数据。"""
-    latest_mv = 0.0
-    latest_amount = 0.0
-    for r in reversed(records):
-        if r['total_mv'] > 0:
-            latest_mv = r['total_mv']
-            break
-    for r in reversed(records):
-        if r['amount'] > 0:
-            latest_amount = r['amount']
-            break
-
-    is_target = bool(records) and records[-1]['trade_date'] == target_date
-    window = records[-LOOKBACK_DAYS:]
-
-    # 逐日涨跌幅：严格按 (close - 前一日close) / 前一日close × 100%
-    for r in window:
-        pc = r['pre_close']
-        r['pct_chg'] = ((r['close'] - pc) / pc * 100) if pc and pc > 0 else None
-
-    # B日：窗口内位置距A日（窗口最后一日）至少 MIN_GAP_DAYS 个交易日（不含B日），
-    # 且B日次日至A日（含A日）每个交易日涨跌幅绝对值 < PULLBACK_ABS_PCT%
-    b_date = None
-    b_pct = None
-    last_idx = len(window) - 1
-    for idx, r in enumerate(window):
-        if last_idx - idx < MIN_GAP_DAYS:
-            break
-        pct = r['pct_chg']
-        if pct is None or pct <= SURGE_PCT:
-            continue
-        later = window[idx + 1:]
-        if all(x['pct_chg'] is not None and abs(x['pct_chg']) < PULLBACK_ABS_PCT
-               for x in later):
-            b_date, b_pct = r['trade_date'], pct
-            break
-
-    # 最近3日 ma5 > ma30（均线需为正）
-    ma_bull = all(
-        r['ma5'] > 0 and r['ma30'] > 0 and r['ma5'] > r['ma30']
-        for r in window[-RECENT_MA_DAYS:]
-    ) if len(window) >= RECENT_MA_DAYS else False
-
-    # 阳线/阴线统计（成交量单位：手）
-    yang_vols, yin_vols = [], []
-    for r in window:
-        if r['close'] > r['open']:
-            if r['vol'] and r['vol'] > 0:
-                yang_vols.append(r['vol'])
-        elif r['close'] < r['open']:
-            if r['vol'] and r['vol'] > 0:
-                yin_vols.append(r['vol'])
-    yang_days = sum(1 for r in window if r['close'] > r['open'])
-    yang_avg_vol = sum(yang_vols) / len(yang_vols) if yang_vols else 0.0
-    yin_avg_vol = sum(yin_vols) / len(yin_vols) if yin_vols else 0.0
-
-    return {
+    """计算单只股票的「放量大涨 + 其后横盘」特征上下文。records 已按日期升序、剔除 close<=0 脏数据。"""
+    ctx = {
         'ts_code': ts_code,
         'stock_name': stock_name,
-        'records': records,
         'bars': len(records),
-        'is_target': is_target,
-        'latest_mv': latest_mv,
-        'latest_amount': latest_amount,
-        'a_pct': window[-1]['pct_chg'] if window else None,
-        'b_date': b_date,
-        'b_pct': b_pct,
-        'ma_bull': ma_bull,
-        'yang_days': yang_days,
-        'yang_avg_vol': yang_avg_vol,
-        'yin_avg_vol': yin_avg_vol,
-        'short_strength_score': window[-1].get('short_strength_score') if window else None,
+        'is_target': bool(records) and records[-1]['trade_date'] == target_date,
+        'total_mv': records[-1]['total_mv'] if records else 0.0,
+        'a_pct': None,
+        'surge_date': None,
+        'surge_pct': None,
+        'surge_amount': 0.0,
+        'vol_ratio': None,
+        'after_days': 0,
+        'after_max_abs_pct': None,
+        'surge_reject': None,
     }
+    if not records:
+        return ctx
+
+    # 逐日涨跌幅：严格按 (close - pre_close) / pre_close × 100%
+    pct_list = []
+    for r in records:
+        pc = r['pre_close']
+        pct_list.append(((r['close'] - pc) / pc * 100) if pc and pc > 0 else None)
+    ctx['a_pct'] = pct_list[-1]
+
+    threshold = surge_threshold(ts_code)
+    start = max(0, len(records) - WINDOW_DAYS)
+    stop = len(records) - MIN_GAP_DAYS   # 大涨日之后至少还要有 MIN_GAP_DAYS 个交易日
+    surplus = None                        # 首个候选大涨日的淘汰原因（用于漏斗诊断）
+
+    for idx in range(start, stop):
+        pct = pct_list[idx]
+        if pct is None or pct <= threshold:
+            continue
+
+        amount = records[idx]['amount']
+        if amount is None or amount <= 0 or amount * 1000 <= MIN_SURGE_AMOUNT_YI * 1e8:
+            surplus = surplus or f'大涨日成交额≤{MIN_SURGE_AMOUNT_YI:g}亿'
+            continue
+
+        if idx < PRIOR_AVG_DAYS:
+            surplus = surplus or f'大涨日前不足{PRIOR_AVG_DAYS}个交易日'
+            continue
+
+        prior_amounts = [r['amount'] or 0 for r in records[idx - PRIOR_AVG_DAYS:idx]]
+        avg_prior = sum(prior_amounts) / len(prior_amounts)
+        if avg_prior <= 0 or amount < avg_prior * VOL_MULTIPLE:
+            surplus = surplus or f'大涨日成交额不足前{PRIOR_AVG_DAYS}日均额{VOL_MULTIPLE:g}倍'
+            continue
+
+        after_pcts = pct_list[idx + 1:]
+        if any(p is None or abs(p) > MAX_AFTER_ABS_PCT for p in after_pcts):
+            surplus = surplus or f'大涨日后有单日涨跌幅>{MAX_AFTER_ABS_PCT:g}%'
+            continue
+
+        ctx.update({
+            'surge_date': records[idx]['trade_date'],
+            'surge_pct': pct,
+            'surge_amount': amount,
+            'vol_ratio': amount / avg_prior,
+            'after_days': len(after_pcts),
+            'after_max_abs_pct': max(abs(p) for p in after_pcts) if after_pcts else 0.0,
+        })
+        break
+    else:
+        ctx['surge_reject'] = surplus or '窗口内无涨幅达标的大涨日'
+
+    return ctx
 
 
 def _filter_target_date_and_bars(ctx):
-    """A日有行情（最新记录为目标交易日）且有效交易日 >= LOOKBACK_DAYS（10日）。"""
-    return ctx['is_target'] and ctx['bars'] >= LOOKBACK_DAYS
+    """A 日有行情（最新记录为目标交易日）且有效交易日 >= MIN_BARS（14日）。"""
+    return ctx['is_target'] and ctx['bars'] >= MIN_BARS
 
 
-def _filter_min_market_cap(ctx):
-    """A日总市值 >= 100亿。"""
-    return ctx['latest_mv'] >= MIN_MARKET_CAP_WAN
+def _filter_market_cap(ctx):
+    """A 日（最近交易日）总市值 > 100亿（total_mv 单位万元）。"""
+    return ctx['total_mv'] > MIN_TOTAL_MV_WAN
 
 
-def _filter_min_amount(ctx):
-    """A日成交额 > 5亿（amount 单位千元，×1000 为元）。"""
-    amt = ctx.get('latest_amount')
-    return amt is not None and amt > 0 and amt * 1000 > MIN_AMOUNT_YI * 1e8
-
-
-def _filter_surge_pullback(ctx):
-    """存在B日：涨幅>9.5%、距A日>=4个交易日，且B日次日至A日涨跌幅绝对值均<5%。"""
-    return ctx['b_date'] is not None
-
-
-def _filter_ma5_above_ma30(ctx):
-    """最近 RECENT_MA_DAYS（3）个交易日 ma5 > ma30。"""
-    return ctx['ma_bull']
-
-
-def _filter_yang_count(ctx):
-    """近10日阳线数 >= MIN_YANG_DAYS（4根）。"""
-    return ctx['yang_days'] >= MIN_YANG_DAYS
-
-
-def _filter_yang_volume(ctx):
-    """阳线平均成交量 > 阴线平均成交量的 YANG_VOL_RATIO（1.5）倍（无阴线自动满足）。"""
-    if ctx['yin_avg_vol'] <= 0:
-        return True
-    return ctx['yang_avg_vol'] > YANG_VOL_RATIO * ctx['yin_avg_vol']
+def _filter_surge_day(ctx):
+    """近 WINDOW_DAYS 日内存在满足「涨幅+成交额绝对额+量比+其后横盘」的大涨日。"""
+    return ctx['surge_date'] is not None
 
 
 # 过滤条件注册表：每个条件为 (淘汰原因名称, 函数)
 STOCK_FILTERS = [
-    (f'非A日行情或有效交易日不足{LOOKBACK_DAYS}日', _filter_target_date_and_bars),
-    (f'A日总市值<{MIN_MARKET_CAP_WAN/10000:.0f}亿', _filter_min_market_cap),
-    (f'A日成交额<={MIN_AMOUNT_YI:g}亿', _filter_min_amount),
-    (f'无涨幅>{SURGE_PCT:g}%且距A日>={MIN_GAP_DAYS}日、随后回调<{PULLBACK_ABS_PCT:g}%的B日', _filter_surge_pullback),
-    (f'近{RECENT_MA_DAYS}日存在ma5<=ma30', _filter_ma5_above_ma30),
-    (f'近{LOOKBACK_DAYS}日阳线<{MIN_YANG_DAYS}根', _filter_yang_count),
-    (f'阳线平均量未超阴线{YANG_VOL_RATIO:g}倍', _filter_yang_volume),
+    (f'非A日行情或有效交易日不足{MIN_BARS}日', _filter_target_date_and_bars),
+    (f'A日总市值<={MIN_TOTAL_MV_WAN / 10000:g}亿', _filter_market_cap),
+    (f'近{WINDOW_DAYS}日内无放量大涨日', _filter_surge_day),
 ]
 
 
@@ -207,7 +196,7 @@ def apply_filters(ctx):
 def read_stock_data(start_date, end_date):
     """
     读取 stock_daily_t + stock_daily_basic_info_t + stock_info_t 在 [start_date, end_date] 区间，
-    按 ts_code + trade_date 关联，获取 open/close/pre_close/vol/ma5/ma30/total_mv/stock_name
+    按 ts_code + trade_date 关联总市值，按 ts_code 关联股票名称，获取 close/pre_close/amount/total_mv
     """
     conn = get_mysql_connection()
     if not conn:
@@ -218,19 +207,15 @@ def read_stock_data(start_date, end_date):
         SELECT
             d.ts_code,
             d.trade_date,
-            d.open,
             d.close,
             d.pre_close,
-            d.vol,
             d.amount,
-            d.ma5,
-            d.ma30,
-            d.short_strength_score,
             b.total_mv,
             i.stock_name
         FROM stock_daily_t d
         LEFT JOIN stock_daily_basic_info_t b
-               ON d.ts_code = b.ts_code AND d.trade_date = b.trade_date
+               ON d.ts_code = b.ts_code
+              AND d.trade_date = b.trade_date
         LEFT JOIN stock_info_t i
                ON d.ts_code = i.ts_code COLLATE utf8mb4_unicode_ci
         WHERE d.trade_date >= %s AND d.trade_date <= %s
@@ -260,27 +245,20 @@ def analyze_stocks(data, target_date):
         if ts_code not in stock_data:
             stock_data[ts_code] = {
                 'records': [],
-                'stock_name': record['stock_name'] or '',
+                'stock_name': record.get('stock_name') or '',
             }
-        total_mv = record['total_mv']
-        total_mv = float(total_mv) if total_mv is not None else 0.0
         stock_data[ts_code]['records'].append({
             'trade_date': record['trade_date'],
-            'open':       float(record['open'] or 0),
-            'close':      float(record['close'] or 0),
-            'pre_close':  float(record['pre_close'] or 0),
-            'vol':        (float(record['vol']) if record['vol'] is not None else 0.0),
-            'amount':     (float(record['amount']) if record['amount'] is not None else 0.0),
-            'ma5':        (float(record['ma5']) if record['ma5'] is not None else 0.0),
-            'ma30':       (float(record['ma30']) if record['ma30'] is not None else 0.0),
-            'short_strength_score': (float(record['short_strength_score'])
-                                     if record.get('short_strength_score') is not None else None),
-            'total_mv':   total_mv,
+            'close':      float(record['close']) if record.get('close') is not None else 0.0,
+            'pre_close':  float(record['pre_close']) if record.get('pre_close') is not None else 0.0,
+            'amount':     float(record['amount']) if record.get('amount') is not None else 0.0,
+            'total_mv':   float(record['total_mv']) if record.get('total_mv') is not None else 0.0,
         })
 
     result = []
     cnt_empty = 0      # 清理停牌等脏数据（close<=0）后无有效行情
     cnt_filtered = {}  # 各过滤条件淘汰数（一只股票可同时计入多个条件）
+    cnt_reject = {}    # 大涨日不满足原因分布
 
     for ts_code, info in stock_data.items():
         records = [r for r in info['records'] if r['close'] > 0]
@@ -294,19 +272,24 @@ def analyze_stocks(data, target_date):
         if not ok:
             for name in reasons:
                 cnt_filtered[name] = cnt_filtered.get(name, 0) + 1
+            if ctx['surge_reject']:
+                cnt_reject[ctx['surge_reject']] = cnt_reject.get(ctx['surge_reject'], 0) + 1
             continue
 
         result.append({
-            'ts_code':     ts_code,
-            'stock_name':  info['stock_name'],
-            'pct_chg':     ctx['a_pct'] if ctx['a_pct'] is not None else 0.0,
-            'b_date':      ctx['b_date'],
-            'b_pct':       ctx['b_pct'],
-            'total_mv':    ctx['latest_mv'],
+            'ts_code':       ts_code,
+            'stock_name':    info['stock_name'],
+            'surge_date':    ctx['surge_date'],
+            'surge_pct':     ctx['surge_pct'],
+            'surge_amount':  ctx['surge_amount'],
+            'vol_ratio':     ctx['vol_ratio'],
+            'after_days':    ctx['after_days'],
+            'total_mv':      ctx['total_mv'],
+            'a_pct':         ctx['a_pct'] if ctx['a_pct'] is not None else 0.0,
         })
 
-    # 按A日涨幅从大到小排序
-    result.sort(key=lambda x: x['pct_chg'], reverse=True)
+    # 按大涨日量比从大到小排序
+    result.sort(key=lambda x: (x['vol_ratio'], x['surge_pct']), reverse=True)
 
     # ---------- 漏斗统计 ----------
     print("\n" + "=" * 60)
@@ -317,6 +300,8 @@ def analyze_stocks(data, target_date):
         print(f"  - 无有效行情(close<=0) 淘汰:     {cnt_empty}")
     for name, cnt in cnt_filtered.items():
         print(f"  - 过滤[{name}] 淘汰: {cnt}")
+    for name, cnt in cnt_reject.items():
+        print(f"    · 大涨日不满足: {name}: {cnt}")
     print("-" * 40)
     print(f"  最终选出: {len(result)}")
     print("=" * 60)
@@ -327,22 +312,27 @@ def analyze_stocks(data, target_date):
 # ---------- 主入口 ----------
 
 def main():
-    target_date = get_target_date()
+    args = parse_args()
+    target_date = args.target_date or get_target_date()
+    if not (len(target_date) == 8 and target_date.isdigit()):
+        print(f"⚠️ 目标日期格式不正确: {target_date}")
+        return 2
 
     print("=" * 80)
-    print("📊 放量涨停回调选股策略 (B日大涨>9.5%+回调<5%+近3日ma5>ma30+阳线放量)")
+    print("📊 放量涨停回调选股策略 (市值>100亿 + 放量大涨>8%/10% + 前10日量比≥2 + 之后3日横盘≤5%)")
     print("=" * 80)
     print("\n📊 选股逻辑：")
-    print(f"  1. A日（最近交易日）总市值 >= {MIN_MARKET_CAP_WAN/10000:.0f}亿")
-    print(f"  2. 近{LOOKBACK_DAYS}日存在B日：涨幅>{SURGE_PCT:g}%，距A日>={MIN_GAP_DAYS}个交易日")
-    print(f"  3. B日次日至A日单日涨跌幅绝对值 < {PULLBACK_ABS_PCT:g}%")
-    print(f"  4. 近{RECENT_MA_DAYS}日 ma5 > ma30")
-    print(f"  5. 近{LOOKBACK_DAYS}日阳线>={MIN_YANG_DAYS}根，阳线平均量>阴线{YANG_VOL_RATIO:g}倍")
+    print(f"  1. A 日（最近交易日）为该股目标交易日，有效交易日 ≥ {MIN_BARS} 日")
+    print(f"  2. A 日总市值 > {MIN_TOTAL_MV_WAN / 10000:g}亿")
+    print(f"  3. 近{WINDOW_DAYS}日出现大涨日 B：主板涨幅>{SURGE_PCT_MAIN:g}%，"
+          f"科创板/创业板>{SURGE_PCT_GROWTH:g}%")
+    print(f"  4. B 日成交额>{MIN_SURGE_AMOUNT_YI:g}亿，且≥前{PRIOR_AVG_DAYS}日均额{VOL_MULTIPLE:g}倍")
+    print(f"  5. B 日之后至少{MIN_GAP_DAYS}个交易日，且每日涨跌幅绝对值≤{MAX_AFTER_ABS_PCT:g}%")
     print("=" * 80)
 
-    # ---------- 步骤A：获取最近 10 个交易日 ----------
+    # ---------- 步骤A：获取最近 READ_DAYS 个交易日 ----------
     print(f"\n📅 目标日期: {target_date}")
-    trade_dates = get_last_n_trade_dates(target_date, LOOKBACK_DAYS)
+    trade_dates = get_last_n_trade_dates(target_date, READ_DAYS)
     start_date, end_date = trade_dates[0], trade_dates[-1]
     print(f"   查询区间: {start_date} ~ {end_date}（共{len(trade_dates)}个交易日）")
 
@@ -360,19 +350,23 @@ def main():
         print("\n" + "=" * 80)
         print("⚠️ 没有满足条件的股票")
         print("=" * 80)
+        # 当天无选股结果时清除该策略旧记录，避免页面/回测展示过时结果
+        record_selected_stocks(STRATEGY_NAME, [], end_date)
         return
 
     print("\n" + "=" * 80)
     print("🎉 选股完成！")
     print("=" * 80)
 
-    print("\n🔥 精选股票（按A日涨幅降序，前20只）：")
+    print("\n🔥 精选股票（按大涨日量比降序，前20只）：")
     for i, s in enumerate(selected_stocks[:20], 1):
         print(
             f"{i:>2}. {s['ts_code']:<11} {s['stock_name']:<8} "
-            f"A日{s['pct_chg']:>6.2f}% | "
-            f"B日{s['b_date']}({s['b_pct']:.2f}%) | "
-            f"市值{s['total_mv']/10000:>8.1f}亿"
+            f"B日{s['surge_date']}({s['surge_pct']:>6.2f}%) | "
+            f"量比{s['vol_ratio']:>5.2f} | "
+            f"成交额{s['surge_amount']*1000/1e8:>6.2f}亿 | "
+            f"市值{s['total_mv']/10000:>8.1f}亿 | "
+            f"A日{s['a_pct']:>6.2f}%"
         )
 
     # 选股结果入库（便于回测）

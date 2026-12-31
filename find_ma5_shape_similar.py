@@ -75,17 +75,68 @@ def _norm_date(d: str) -> str:
     return str(d).replace("-", "").strip()
 
 
+# ---------- 标的解析（原 module_cosine_vol_price_similar.py，已并入本文件） ----------
+
+def infer_suffix(code):
+    """6 位代码推断交易所后缀：6/9 -> SH，4/8 -> BJ，其余 -> SZ。"""
+    if code.startswith(("6", "9")):
+        return "SH"
+    if code.startswith(("4", "8")):
+        return "BJ"
+    return "SZ"
+
+
+def resolve_target(key, conn):
+    """解析输入 -> (ts_code, stock_name, industry)"""
+    key = str(key).strip()
+    cur = conn.cursor()
+
+    if "." in key:
+        code, suf = key.split(".", 1)
+        suf = suf.upper()
+        if suf not in ("SH", "SZ", "BJ"):
+            raise ValueError("后缀只支持 .SZ / .SH / .BJ，收到：.%s" % suf)
+        ts_code = "%s.%s" % (code.strip(), suf)
+        cur.execute("SELECT ts_code, stock_name, industry FROM stock_info_t WHERE ts_code=%s", (ts_code,))
+        row = cur.fetchone()
+        if row:
+            return row["ts_code"], row["stock_name"], row["industry"]
+        raise ValueError("库中找不到代码 %s（stock_info_t 无此记录）" % ts_code)
+
+    if key.isdigit() and len(key) == 6:
+        ts_code = "%s.%s" % (key, infer_suffix(key))
+        cur.execute("SELECT ts_code, stock_name, industry FROM stock_info_t WHERE ts_code=%s", (ts_code,))
+        row = cur.fetchone()
+        if row:
+            return row["ts_code"], row["stock_name"], row["industry"]
+        raise ValueError("库中找不到代码 %s（推断为 %s）" % (key, ts_code))
+
+    clean = key.replace(" ", "").upper()
+    for pattern in (clean, clean + "%", "%" + clean + "%"):
+        cur.execute(
+            "SELECT ts_code, stock_name, industry FROM stock_info_t "
+            "WHERE UPPER(REPLACE(stock_name,' ','')) LIKE %s ORDER BY ts_code LIMIT 10",
+            (pattern,),
+        )
+        rows = cur.fetchall()
+        if len(rows) == 1:
+            r = rows[0]
+            return r["ts_code"], r["stock_name"], r["industry"]
+        if len(rows) > 1:
+            raise ValueError("名称不唯一：%s" % "、".join("%s(%s)" % (r["stock_name"], r["ts_code"]) for r in rows))
+    raise ValueError("找不到标的：%s" % key)
+
+
 def _resolve_template_code(value: str) -> str:
     """模板股票输入（带后缀代码 / 6位代码 / 股票名称）→ ts_code。
 
-    名称解析复用 module_cosine_vol_price_similar.resolve_target；多只同名时抛 ValueError。
+    名称解析复用本文件的 resolve_target；多只同名时抛 ValueError。
     """
     key = (value or "").strip()
     if not key:
         raise ValueError("缺少模板股票代码或名称")
     if re.fullmatch(r"\d{6}\.(?:SH|SZ|BJ)", key.upper()):
         return key.upper()
-    from module_cosine_vol_price_similar import resolve_target
     conn = get_mysql_connection()
     if not conn:
         raise RuntimeError("数据库连接失败")

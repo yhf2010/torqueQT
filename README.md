@@ -45,9 +45,9 @@ BACKFILL_DAYS=0 sudo -E bash deploy_linux.sh
 3. **虚拟环境与依赖**：创建 `.venv` 并安装 [requirements.txt](requirements.txt)，随后校验 `flask / pymysql / cryptography / pandas / numpy / requests / tushare / akshare / matplotlib` 是否可用（OCR 依赖 `rapidocr-onnxruntime` 失败仅告警）。
 4. **配置 MySQL**：启动 MySQL 服务，设置 root 密码，创建 `stock_daily_db`（`utf8mb4`）。
 5. **同步表结构**：解析 `init_stock_daily_db/stock_daily_db_ddl.sql` 做**幂等同步**（缺表建表、缺列补列，不删表不删列），并初始化 `user_login_t` 与默认账号。该 DDL 自身也已幂等（`CREATE TABLE IF NOT EXISTS` + `INSERT IGNORE`），可单独重复导入。
-6. **回补历史数据**：`run_update_history.py --days 300`（较耗时，可另开终端 `tail -f backfill_logs/*/*.log` 观察）。失败可稍后手动重跑：
+6. **回补历史数据**：`backfill_history_data.py --days 300`（较耗时，可另开终端 `tail -f backfill_logs/*/*.log` 观察）。失败可稍后手动重跑：
    ```bash
-   sudo -u myfirstqt /opt/<APP_NAME>/.venv/bin/python3 /opt/<APP_NAME>/run_update_history.py --days 300
+   sudo -u myfirstqt /opt/<APP_NAME>/.venv/bin/python3 /opt/<APP_NAME>/backfill_history_data.py --days 300
    ```
 7. **配置定时任务**：写入 `myfirstqt` 的 crontab（默认工作日 17:00 调用 `.venv/bin/python3 run_daily_stock_tasks.py`；脚本按 `__file__` 自动定位部署目录与虚拟环境，无需改内部路径），保留该用户已有的其他任务。
 8. **systemd 托管并启动**：生成 `myfirstqt-app.service`（`Restart=always`，日志进 journald），启动后轮询 `/login` 做健康检查，检测到 `ufw` 时放行端口。
@@ -74,7 +74,7 @@ mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS stock_daily_db DEFAULT CHARACT
 mysql -uroot -p stock_daily_db < init_stock_daily_db/stock_daily_db_ddl.sql
 
 # 4) 首次回补历史数据（耗时较长）
-./.venv/bin/python3 run_update_history.py --days 300
+./.venv/bin/python3 backfill_history_data.py --days 300
 
 # 5) 启动（前台试跑；APP_HOST=0.0.0.0 允许外部访问）
 APP_HOST=0.0.0.0 APP_PORT=5000 ./.venv/bin/python3 app.py
@@ -162,7 +162,7 @@ mysql -uroot -p12345678 stock_daily_db < init_stock_daily_db\stock_daily_db_ddl.
 
 ```bat
 .venv\Scripts\activate
-python run_update_history.py --days 300
+python backfill_history_data.py --days 300
 ```
 
 耗时较长，可先小范围试跑（如 `--start 20261201 --end 20261212`）确认数据源可用。
@@ -220,7 +220,7 @@ INSTALL_DIR=$HOME/quant DAILY_TIME=17:30 bash deploy_mac.sh
 3. **虚拟环境与依赖**：创建 `.venv` 并安装 [requirements.txt](requirements.txt)，校验核心依赖（OCR 依赖 `rapidocr-onnxruntime` 失败仅告警）。
 4. **配置 MySQL**：`brew services start mysql`，等待就绪后设置 root 密码并创建 `stock_daily_db`（`utf8mb4`）。
 5. **同步表结构与初始化数据**：幂等同步 DDL（缺表建表、缺列补列），初始化 `user_login_t`（默认账号 `luckboy/luckboy123`）与 `stock_info_t`。
-6. **回补历史数据**：`run_update_history.py --days 200`（较耗时，可 `tail -f backfill_logs/*/*.log` 观察）。
+6. **回补历史数据**：`backfill_history_data.py --days 200`（较耗时，可 `tail -f backfill_logs/*/*.log` 观察）。
 7. **配置每日定时任务**：写入 `~/Library/LaunchAgents/com.luckboy.dailystocktasks.plist`（工作日 `DAILY_TIME` 用 `.venv/bin/python3` 执行 [run_daily_stock_tasks.py](run_daily_stock_tasks.py)），并通过 `launchctl bootstrap` 加载（旧系统回退 `launchctl load -w`）。
 8. **配置应用开机自启**：写入 `~/Library/LaunchAgents/com.luckboy.myfirstqt.app.plist`（`RunAtLoad` + `KeepAlive`），启动后轮询 `/login` 做健康检查。
 
@@ -257,7 +257,7 @@ mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS stock_daily_db DEFAULT CHARACT
 mysql -uroot -p stock_daily_db < init_stock_daily_db/stock_daily_db_ddl.sql
 
 # 4) 回补历史数据
-PYTHONIOENCODING=utf-8 .venv/bin/python3 run_update_history.py --days 200
+PYTHONIOENCODING=utf-8 .venv/bin/python3 backfill_history_data.py --days 200
 
 # 5) 启动应用（长期运行建议用 launchd plist，参考一键部署脚本第 8 步）
 PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/bin/python3 app.py
@@ -342,7 +342,7 @@ PYTHONIOENCODING=utf-8 PYTHONUTF8=1 .venv/bin/python3 app.py
 ## 6. 数据与运维
 
 - **任务与数据监控**：每日任务 34 个步骤的执行状态、耗时、成功/失败、明细日志（`cron_logs/`）与数据表最新日期检查
-- **历史数据初始化**：按日期区间回补行情、财务、资金、龙虎榜、期货持仓等历史数据，可单步重跑；单步失败默认每 3 分钟自动重试直至成功（`run_update_history.py --retry-interval 180`，传 `0` 可关闭重试，`--fail-fast` 则失败即停）
+- **历史数据初始化**：按日期区间回补行情、财务、资金、龙虎榜、期货持仓等历史数据，可单步重跑；单步失败默认每 3 分钟自动重试直至成功（`backfill_history_data.py --retry-interval 180`，传 `0` 可关闭重试，`--fail-fast` 则失败即停）
 - **数据完整性监控**：检查各表最新交易日、缺口与异常，及时发现抓取失败
 - **登录鉴权**：`user_login_t` 账号密码（SHA-256）登录，接口统一校验会话
 - **关于我们**：平台说明与免责声明

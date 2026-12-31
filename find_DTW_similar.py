@@ -476,6 +476,31 @@ def make_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def save_selected_stocks(result: 'SimilarityResult', top: int, end_date: str) -> None:
+    """把相似度排名结果写入选股结果表，供页面「相似选股」历史结果展示与后续回测。
+
+    写入 strategy_selected_stock_daily_t（主键 ts_code + selected_date，策略名追加），
+    入库失败只告警，不影响命令行输出结果。
+    """
+    if result.rankings.empty:
+        return
+    rows = [{'ts_code': row.stock_code,
+             'stock_name': row.stock_name,
+             'selected': 1,
+             # 表内 similarity 统一 0~1 口径（与余弦策略一致）；脚本内部为 0~100
+             'similarity': round(row.similarity / 100.0, 6),
+             'template_stock_name': result.target_name}
+            for row in result.rankings.head(top).itertuples(index=False)]
+    selected_date = str(end_date).replace('-', '')
+    try:
+        from module_insert_strategy_selected_record import record_selected_stocks
+        record_selected_stocks(STRATEGY_NAME, rows, selected_date)
+        print(f'💾 选股结果已写入 strategy_selected_stock_daily_t'
+              f'（{selected_date}，{len(rows)} 只）')
+    except Exception as exc:
+        print(f'⚠️ 选股结果入库失败（不影响查询结果）：{exc}', file=sys.stderr)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = make_parser()
     args = parser.parse_args(argv)
@@ -516,6 +541,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             result.rankings.to_csv(args.output, index=False, encoding='utf-8-sig',
                                    float_format='%.10g')
             print(f'完整排名已写入：{os.path.abspath(args.output)}')
+        # 持久化：结果写入 strategy_selected_stock_daily_t，切换页面后仍可查看
+        save_selected_stocks(result, args.top, args.end_date)
         return 0
     except (ValueError, FileNotFoundError) as exc:
         print(f'错误：{exc}', file=sys.stderr)

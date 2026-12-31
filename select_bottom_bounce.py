@@ -333,6 +333,8 @@ def main():
         print("\n" + "=" * 80)
         print("⚠️ 没有满足条件的股票")
         print("=" * 80)
+        # 当天无选股结果时清除该策略旧记录，避免页面/回测展示过时结果
+        record_selected_stocks(STRATEGY_NAME, [], end_date)
 
 
 if __name__ == "__main__":

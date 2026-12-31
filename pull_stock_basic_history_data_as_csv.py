@@ -2,20 +2,23 @@
 # -*- coding: utf-8 -*-
 
 """
-获取股票日交易数据并逐月导出为 CSV，供模型训练使用。
+获取股票每日市值/换手率，逐月导出为 CSV，供历史回测与模型训练使用。
 
-数据来源：tushare pro `daily` 接口，按交易日批量拉取全市场（每交易日 1 次调用）。
+数据来源：tushare pro `daily_basic` 接口，按交易日批量拉取全市场（每交易日 1 次调用）。
 时间范围：20160105 ~ 20261228（默认，可用 --start / --end 覆盖）。
-输出：stock_history_data/stock_data_train_{yyyyMM}.csv，每月一个文件，
-      列固定为：股票代码 日期 开盘价 收盘价 最高价 最低价 成交量 成交额
-      （日期为 YYYYMMDD；成交量单位「手」，成交额单位「千元」，均为 tushare 原始口径）
+输出：stock_history_data/basic_data_train_{yyyyMM}.csv，每月一个文件，
+      列固定为：股票代码 日期 总市值 流通市值 换手率 换手率_自由流通
+      （日期为 YYYYMMDD；市值单位「万元」、换手率单位「%」，均为 tushare 原始口径）
+
+用途：backtest_scanner 依赖 total_mv / circ_mv 做市值过滤的选股策略
+      （底部反弹选股、2浪日线选股等），历史区间缺少本文件时这些策略选不出股票。
 
 断点续跑：已存在且非空的月份文件默认跳过，加 --overwrite 强制重新生成。
 
 用法:
-    python get_stock_data_train.py                    # 拉取 20160105~20261228 全量
-    python get_stock_data_train.py --overwrite        # 全部重新生成
-    python get_stock_data_train.py --start 20261201 --end 20261228   # 只跑指定区间
+    python pull_stock_basic_history_data_as_csv.py                    # 拉取 20160105~20261228 全量
+    python pull_stock_basic_history_data_as_csv.py --overwrite        # 全部重新生成
+    python pull_stock_basic_history_data_as_csv.py --start 20261201 --end 20261228   # 只跑指定区间
 """
 
 import argparse
@@ -33,13 +36,13 @@ OUTPUT_DIR = os.path.join(BASE_DIR, 'stock_history_data')
 DEFAULT_START_DATE = '20160105'
 DEFAULT_END_DATE = '20261228'
 
-# daily 接口返回字段（只取训练需要的 8 列）
-DAILY_FIELDS = 'ts_code,trade_date,open,close,high,low,vol,amount'
+# daily_basic 接口返回字段（只取回测需要的 5 列）
+BASIC_FIELDS = 'ts_code,trade_date,total_mv,circ_mv,turnover_rate,turnover_rate_f'
 
 # 输出列名（顺序即 CSV 列顺序）
-OUTPUT_COLUMNS = ['股票代码', '日期', '开盘价', '收盘价', '最高价', '最低价', '成交量', '成交额']
+OUTPUT_COLUMNS = ['股票代码', '日期', '总市值', '流通市值', '换手率', '换手率_自由流通']
 
-# 接口限流：daily 每分钟最多 500 次，单次调用后间隔 0.15 秒可稳定保持在限额内
+# 接口限流：与 pull_stock_history_data_as_csv.py 保持一致，0.15 秒间隔可稳定在限额内
 CALL_INTERVAL_SECONDS = 0.15
 MAX_RETRY_TIMES = 3
 
@@ -57,12 +60,12 @@ def get_trade_dates(start_date, end_date):
     return sorted(cal['cal_date'].astype(str).tolist())
 
 
-def fetch_daily(trade_date):
-    """拉取指定交易日全市场日线，失败自动重试（含限流等待）。"""
+def fetch_daily_basic(trade_date):
+    """拉取指定交易日全市场市值数据，失败自动重试（含限流等待）。"""
     last_err = None
     for attempt in range(1, MAX_RETRY_TIMES + 1):
         try:
-            df = pro.daily(trade_date=trade_date, fields=DAILY_FIELDS)
+            df = pro.daily_basic(trade_date=trade_date, fields=BASIC_FIELDS)
             return df if df is not None else pd.DataFrame()
         except Exception as exc:  # 网络抖动 / 限流 / 服务端 5xx
             last_err = exc
@@ -82,23 +85,21 @@ def to_output_frame(frames):
     out = pd.DataFrame({
         '股票代码': df['ts_code'],
         '日期': df['trade_date'],
-        '开盘价': df['open'],
-        '收盘价': df['close'],
-        '最高价': df['high'],
-        '最低价': df['low'],
-        '成交量': df['vol'],
-        '成交额': df['amount'],
+        '总市值': df['total_mv'],
+        '流通市值': df['circ_mv'],
+        '换手率': df['turnover_rate'],
+        '换手率_自由流通': df['turnover_rate_f'],
     })
     return out.sort_values(['日期', '股票代码'], kind='mergesort').reset_index(drop=True)
 
 
 def month_file_path(month):
     """某月份（yyyyMM）对应的输出文件路径。"""
-    return os.path.join(OUTPUT_DIR, 'stock_data_train_%s.csv' % month)
+    return os.path.join(OUTPUT_DIR, 'basic_data_train_%s.csv' % month)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='按月导出股票日交易数据供模型训练')
+    parser = argparse.ArgumentParser(description='按月导出股票市值/换手率供历史回测使用')
     parser.add_argument('--start', default=DEFAULT_START_DATE, help='起始日期 YYYYMMDD')
     parser.add_argument('--end', default=DEFAULT_END_DATE, help='结束日期 YYYYMMDD')
     parser.add_argument('--overwrite', action='store_true', help='已存在的月份文件重新生成')
@@ -114,7 +115,6 @@ def main():
         return 1
     print('📅 区间内交易日: %d 天' % len(trade_dates))
 
-    # 按月份分组，逐月处理：一个月的数据量约 20 个交易日 × 5000 只股票
     months = {}
     for d in trade_dates:
         months.setdefault(d[:6], []).append(d)
@@ -134,7 +134,7 @@ def main():
 
         frames = []
         for trade_date in dates:
-            df = fetch_daily(trade_date)
+            df = fetch_daily_basic(trade_date)
             if df.empty:
                 print('  ⚠️ %s 无数据' % trade_date)
             else:

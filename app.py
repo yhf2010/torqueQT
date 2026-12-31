@@ -87,6 +87,8 @@ except ModuleNotFoundError:
         os.execv(_VENV_PY, [_VENV_PY, os.path.abspath(__file__)] + sys.argv[1:])
     raise
 
+from werkzeug.exceptions import HTTPException
+
 from module_mysql_connection import get_mysql_connection, close_connection
 from module_industry_tag_merge import merge_tag
 from monitor_run_daily_tasks_complete import (
@@ -190,6 +192,25 @@ def inject_auth_script(resp):
     return resp
 
 
+@app.errorhandler(Exception)
+def handle_uncaught_exception(exc):
+    """兜底异常处理：/api/* 统一返回 JSON，避免前端拿到 HTML 错误页导致 resp.json() 解析失败。
+
+    HTTPException（404/405 等）保持原有响应；其余未捕获异常记录 trace_id 便于查日志。
+    """
+    if isinstance(exc, HTTPException):
+        return exc
+    trace_id = '%08x' % random.getrandbits(32)
+    app.logger.error('未捕获异常 trace_id=%s path=%s: %s',
+                     trace_id, request.path, exc, exc_info=True)
+    if request.path.startswith('/api/'):
+        return jsonify({'error': '服务内部错误：%s' % type(exc).__name__,
+                        'detail': str(exc)[:200],
+                        'trace_id': trace_id}), 500
+    return ('<h3>服务内部错误</h3><p>错误编号：%s，请到服务端日志中检索该编号。</p>'
+            % trace_id), 500
+
+
 # 不需要登录的公开路径
 PUBLIC_PATHS = {'/', '/index.html', '/login', '/logout',
                 '/api/current_user', '/favicon.ico'}
@@ -229,6 +250,23 @@ def query_db(sql, params=None):
         with conn.cursor() as cursor:
             cursor.execute(sql, params or ())
             return cursor.fetchall()
+    finally:
+        close_connection(conn)
+
+
+def execute_db(sql, params=None):
+    """执行写操作（INSERT/UPDATE/DELETE）并提交；失败返回 False。"""
+    conn = get_mysql_connection()
+    if not conn:
+        return False
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(sql, params or ())
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        return False
     finally:
         close_connection(conn)
 
@@ -1297,14 +1335,39 @@ def _analyzer_python() -> str:
 
 
 class AnalyzerTaskManager:
-    """后台线程队列执行分析任务，状态存进程内供前端轮询。"""
+    """后台线程队列执行分析任务，状态存进程内供前端轮询。
+
+    - 队列有上限：满了 submit 返回 None（接口回 429），避免无限排队等待；
+    - 已完成任务只保留最近 _MAX_KEEP 条，超出按结束时间淘汰，避免内存只增不减；
+    - 任务字段统一通过 _update() 在锁内写入，轮询线程不会读到半更新的状态。
+    """
+
+    _MAX_QUEUE = max(1, int(os.environ.get('ANALYZER_QUEUE_MAX', '20')))
+    _MAX_KEEP = max(10, int(os.environ.get('ANALYZER_TASKS_KEEP', '200')))
 
     def __init__(self, workers: int = 2):
         self._lock = threading.Lock()
         self._tasks: dict[str, AnalyzerTask] = {}
-        self._q: queue.Queue[str] = queue.Queue()
+        self._q: queue.Queue[str] = queue.Queue(maxsize=self._MAX_QUEUE)
         for _ in range(workers):
             threading.Thread(target=self._loop, daemon=True).start()
+
+    def _update(self, task, **fields):
+        """在锁内批量更新任务字段（状态/错误/结果路径）。"""
+        with self._lock:
+            for k, v in fields.items():
+                setattr(task, k, v)
+
+    def _prune_locked(self):
+        """完成任务超出保留上限时按结束时间淘汰最旧的（调用方需持锁）。"""
+        overflow = len(self._tasks) - self._MAX_KEEP
+        if overflow <= 0:
+            return
+        done = sorted((t.finished or t.created, tid)
+                      for tid, t in self._tasks.items()
+                      if t.status in ('done', 'error'))
+        for _, tid in done[:overflow]:
+            self._tasks.pop(tid, None)
 
     def _loop(self):
         while True:
@@ -1312,17 +1375,17 @@ class AnalyzerTaskManager:
             task = self.get(tid)
             if not task:
                 continue
-            task.status = 'running'
+            self._update(task, status='running')
             try:
                 self._exec(task)
             except Exception as e:      # noqa: BLE001 后台任务兜底
-                task.status = 'error'
-                task.error = str(e)[:200]
+                self._update(task, status='error', error=str(e)[:200])
             finally:
-                task.finished = time.time()
-                if task.status == 'running':
-                    task.status = 'error'
-                    task.error = task.error or '未知错误'
+                with self._lock:
+                    task.finished = time.time()
+                    if task.status == 'running':
+                        task.status = 'error'
+                        task.error = task.error or '未知错误'
 
     def _exec(self, task: AnalyzerTask):
         """调用 analyze.py 生成报告并重命名落盘（与原同步接口逻辑一致）。"""
@@ -1337,22 +1400,20 @@ class AnalyzerTaskManager:
                                   timeout=600, cwd=ANALYZER_PKG_DIR, env=env,
                                   encoding='utf-8')
         except subprocess.TimeoutExpired:
-            task.status = 'error'
-            task.error = '分析超时（超过10分钟），请稍后重试'
+            self._update(task, status='error', error='分析超时（超过10分钟），请稍后重试')
             return
         if proc.returncode != 0:
             err_lines = [ln for ln in (proc.stderr or '').splitlines()
                          if ln.strip() and not ln.lstrip().startswith('[*]')]
-            task.status = 'error'
-            task.error = (err_lines[-1].strip() if err_lines else '') or \
-                f'分析失败（退出码 {proc.returncode}）'
+            self._update(task, status='error', error=(
+                (err_lines[-1].strip() if err_lines else '')
+                or f'分析失败（退出码 {proc.returncode}）'))
             return
         # v3 输出文件名为 {code}_{name}_{YYYYMMDD}_{HHMM}.html，重命名为
         # {名称}-{代码}-{日期}.html，与已保存报告下拉框解析保持一致
         candidates_html = glob.glob(os.path.join(ANALYZER_DIR, f'{task.code6}_*.html'))
         if not candidates_html:
-            task.status = 'error'
-            task.error = '分析完成但未找到生成的报告文件'
+            self._update(task, status='error', error='分析完成但未找到生成的报告文件')
             return
         src = max(candidates_html, key=os.path.getmtime)
         parts = os.path.basename(src)[:-5].split('_')  # code, name, yyyymmdd, hhmm
@@ -1361,16 +1422,22 @@ class AnalyzerTaskManager:
         safe_name = re.sub(r'[\\/:*?"<>|]', '', name)
         fname = f'{safe_name}-{task.display_code}-{d8}.html'
         os.replace(src, os.path.join(ANALYZER_DIR, fname))
-        task.status = 'done'
-        task.name = safe_name
-        task.url = f'/analyzer/report/{fname}'
+        self._update(task, status='done', name=safe_name,
+                     url=f'/analyzer/report/{fname}')
 
-    def submit(self, code6: str, display_code: str, name: str) -> str:
+    def submit(self, code6: str, display_code: str, name: str):
+        """提交分析任务；排队已满时返回 None（由接口转成 429）。"""
         tid = f'a{int(time.time() * 1000)}{random.randrange(1000)}'
         task = AnalyzerTask(tid, code6, display_code, name)
         with self._lock:
             self._tasks[tid] = task
-        self._q.put(tid)
+            self._prune_locked()
+        try:
+            self._q.put_nowait(tid)
+        except queue.Full:
+            with self._lock:
+                self._tasks.pop(tid, None)
+            return None
         return tid
 
     def get(self, tid: str):   # 返回 AnalyzerTask（.venv 为 Python 3.9，避免 PEP604 注解）
@@ -1422,6 +1489,10 @@ def api_stock_analyzer():
     # 提交后台任务立即返回 task_id，前端轮询 /api/stock_analyzer/status
     # 获取结果；任务在后台线程队列执行，切换页面不会中断分析。
     tid = _TASKS.submit(code6, display_code, raw)
+    if not tid:
+        return jsonify({'ok': False,
+                        'error': '分析任务排队已满（上限 %d 个），请稍后再试'
+                                 % AnalyzerTaskManager._MAX_QUEUE}), 429
     return jsonify({'ok': True, 'task_id': tid, 'code': display_code, 'name': raw})
 
 
@@ -1605,7 +1676,7 @@ def manual_tasks():
 
 @app.route('/backfill')
 def backfill_page():
-    """功能：历史数据初始化页：可视化调用 run_update_history.py 回补历史数据。
+    """功能：历史数据初始化页：可视化调用 backfill_history_data.py 回补历史数据。
 
     方法：GET
     参数：无
@@ -2715,6 +2786,31 @@ def _release_task_lock(script):
             pass
 
 
+# ---------------------------------------------------------------------------
+# 全局并发名额：限制本进程能同时拉起的"用户触发"子进程数量，
+# 防止脚本批量触发/连点把 CPU、内存与数据库连接打满（可用环境变量调整）。
+# ---------------------------------------------------------------------------
+_MAX_RUNNING_CHILDREN = max(1, int(os.environ.get('MAX_RUNNING_CHILDREN', '4')))
+_MAX_SCRIPTS_PER_REQUEST = 10      # 单次接口最多启动的脚本数
+_MAX_SCRIPT_ARGS = 20              # 单个脚本最多允许的附加命令行参数个数
+_SCRIPT_ARG_KEY_RE = re.compile(r'^[a-z][a-z0-9_-]{0,20}$')
+_SCRIPT_ARG_VALUE_MAX = 200        # 单个参数值最大长度
+_child_slots = threading.BoundedSemaphore(_MAX_RUNNING_CHILDREN)
+
+
+def _acquire_child_slot():
+    """尝试占用一个"同时在跑的子进程"名额（非阻塞）。成功返回 True。"""
+    return _child_slots.acquire(blocking=False)
+
+
+def _release_child_slot():
+    """归还并发名额；未持有名额时重复归还不报错。"""
+    try:
+        _child_slots.release()
+    except ValueError:
+        pass
+
+
 def _manual_snapshot(script):
     """手动执行状态：优先取本进程内存态，缺失时回落到 task_run_log_t 的最近记录。
 
@@ -2786,26 +2882,33 @@ def _reap_manual_process(script, proc, started, log_fp,
     source/biz_date 透传给 write_manual_run_log：
       source='strategy' 时 run_id 取自进程启动时生成的 state['run_id']，
       保证 running→success 两次写入命中同一行。
+    跨进程文件锁在本函数退出时释放：手动单任务/批量任务在整个运行期间持锁，
+    保证同一脚本不会被两个进程同时执行（选股任务在启动后已释放，重复释放为空操作）。
     """
-    rc = proc.wait()
-    log_fp.close()
-    ended = datetime.now()
-    status = 'success' if rc == 0 else 'failed'
-    end_str = ended.strftime('%Y-%m-%d %H:%M:%S')
-    duration = round((ended - started).total_seconds(), 1)
-    with _manual_lock:
-        st = _manual_state.get(script)
-        if st:
-            st.update(status=status, end=end_str, rc=rc, duration=duration)
-            # 写入 task_run_log_t
-            try:
-                write_manual_run_log(script, status,
-                                     st.get('start'), end_str, duration,
-                                     rc=rc, log=st.get('log'),
-                                     source=source, biz_date=biz_date,
-                                     run_id=st.get('run_id'))
-            except Exception:
-                pass
+    try:
+        rc = proc.wait()
+        log_fp.close()
+        ended = datetime.now()
+        status = 'success' if rc == 0 else 'failed'
+        end_str = ended.strftime('%Y-%m-%d %H:%M:%S')
+        duration = round((ended - started).total_seconds(), 1)
+        with _manual_lock:
+            st = _manual_state.get(script)
+            if st:
+                st.update(status=status, end=end_str, rc=rc, duration=duration)
+                # 写入 task_run_log_t
+                try:
+                    write_manual_run_log(script, status,
+                                         st.get('start'), end_str, duration,
+                                         rc=rc, log=st.get('log'),
+                                         source=source, biz_date=biz_date,
+                                         run_id=st.get('run_id'))
+                except Exception:
+                    pass
+    finally:
+        _release_task_lock(script)
+        _release_child_slot()
+
 
 @app.route('/api/cron_tasks')
 def api_cron_tasks():
@@ -2925,28 +3028,51 @@ def api_cron_run():
         else:
             cmd_args.append(end_date)
 
-    with _manual_lock:
-        current = _manual_state.get(script)
-        if current and current.get('status') == 'running':
-            return jsonify({'error': '该任务正在执行中，请勿重复触发',
-                            'state': {k: v for k, v in current.items() if k != 'proc'}}), 409
+    # 与定时编排互斥：编排脚本正在跑时拒绝手动单任务，避免同一脚本被两个进程同时写库
+    if cron_run_in_progress():
+        return jsonify({'error': '定时编排任务正在执行中，请等本轮结束后再手动运行'}), 409
 
-        os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
-        started = datetime.now()
-        log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
-        log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
-        try:
-            proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
-                                    cwd=BASE_DIR,
-                                    stdout=log_fp, stderr=subprocess.STDOUT)
-        except OSError as e:
-            log_fp.close()
-            return jsonify({'error': f'任务启动失败: {e}'}), 500
+    # 跨进程文件锁：整个运行期间持有，由 _reap_manual_process 在子进程结束后释放
+    if not _acquire_task_lock(script):
+        return jsonify({'error': '该任务正在执行中（被并发锁拦截）'}), 409
 
-        state = {'status': 'running', 'start': started.strftime('%Y-%m-%d %H:%M:%S'),
-                 'end': None, 'rc': None, 'duration': None,
-                 'log': log_name, 'pid': proc.pid}
-        _manual_state[script] = state
+    # 全局并发名额：同时在跑的用户触发子进程已达上限时拒绝，避免打满 CPU/数据库连接
+    if not _acquire_child_slot():
+        _release_task_lock(script)
+        return jsonify({'error': '系统并发任务已达上限（%d 个），请稍后再试'
+                                 % _MAX_RUNNING_CHILDREN}), 429
+
+    try:
+        with _manual_lock:
+            current = _manual_state.get(script)
+            if current and current.get('status') == 'running':
+                _release_task_lock(script)
+                _release_child_slot()
+                return jsonify({'error': '该任务正在执行中，请勿重复触发',
+                                'state': {k: v for k, v in current.items() if k != 'proc'}}), 409
+
+            os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
+            started = datetime.now()
+            log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
+            log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
+            try:
+                proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
+                                        cwd=BASE_DIR,
+                                        stdout=log_fp, stderr=subprocess.STDOUT)
+            except OSError as e:
+                log_fp.close()
+                _release_task_lock(script)
+                _release_child_slot()
+                return jsonify({'error': f'任务启动失败: {e}'}), 500
+
+            state = {'status': 'running', 'start': started.strftime('%Y-%m-%d %H:%M:%S'),
+                     'end': None, 'rc': None, 'duration': None,
+                     'log': log_name, 'pid': proc.pid}
+            _manual_state[script] = state
+    except Exception:
+        _release_task_lock(script)
+        _release_child_slot()
+        raise
 
     threading.Thread(target=_reap_manual_process,
                      args=(script, proc, started, log_fp), daemon=True).start()
@@ -2972,6 +3098,8 @@ def api_cron_run_batch():
     scripts = payload.get('scripts') or []
     if not isinstance(scripts, list) or not scripts:
         return jsonify({'error': 'scripts 参数不能为空'}), 400
+    if len(scripts) > _MAX_SCRIPTS_PER_REQUEST:
+        return jsonify({'error': '单次最多启动 %d 个脚本' % _MAX_SCRIPTS_PER_REQUEST}), 400
 
     allowed = get_allowed_scripts()
     start_date = (payload.get('start_date') or '').strip()
@@ -2988,6 +3116,10 @@ def api_cron_run_batch():
             return jsonify({'error': '结束日期不能早于开始日期'}), 400
         cmd_args.append(end_date)
 
+    # 与定时编排互斥：编排脚本正在跑时整批拒绝，避免同一脚本被两个进程同时写库
+    if cron_run_in_progress():
+        return jsonify({'error': '定时编排任务正在执行中，请等本轮结束后再批量运行'}), 409
+
     results = []
     for script in scripts:
         script = (script or '').strip()
@@ -3002,31 +3134,55 @@ def api_cron_run_batch():
             results.append({'script': script, 'ok': False, 'error': '脚本不存在'})
             continue
 
-        with _manual_lock:
-            current = _manual_state.get(script)
-            if current and current.get('status') == 'running':
-                results.append({'script': script, 'ok': False,
-                                'error': '正在执行中，已跳过',
-                                'state': {k: v for k, v in current.items() if k != 'proc'}})
-                continue
+        # 跨进程文件锁：整个运行期间持有，由 _reap_manual_process 在子进程结束后释放
+        if not _acquire_task_lock(script):
+            results.append({'script': script, 'ok': False,
+                            'error': '正在执行中（被并发锁拦截）'})
+            continue
 
-            os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
-            started = datetime.now()
-            log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
-            log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
-            try:
-                proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
-                                        cwd=BASE_DIR,
-                                        stdout=log_fp, stderr=subprocess.STDOUT)
-            except OSError as e:
-                log_fp.close()
-                results.append({'script': script, 'ok': False, 'error': f'启动失败: {e}'})
-                continue
+        # 全局并发名额：已满时跳过该脚本，避免一次批量把机器打满
+        if not _acquire_child_slot():
+            _release_task_lock(script)
+            results.append({'script': script, 'ok': False,
+                            'error': '系统并发任务已达上限（%d 个），已跳过'
+                                     % _MAX_RUNNING_CHILDREN})
+            continue
 
-            state = {'status': 'running', 'start': started.strftime('%Y-%m-%d %H:%M:%S'),
-                     'end': None, 'rc': None, 'duration': None,
-                     'log': log_name, 'pid': proc.pid}
-            _manual_state[script] = state
+        try:
+            with _manual_lock:
+                current = _manual_state.get(script)
+                if current and current.get('status') == 'running':
+                    _release_task_lock(script)
+                    _release_child_slot()
+                    results.append({'script': script, 'ok': False,
+                                    'error': '正在执行中，已跳过',
+                                    'state': {k: v for k, v in current.items() if k != 'proc'}})
+                    continue
+
+                os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
+                started = datetime.now()
+                log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
+                log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
+                try:
+                    proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
+                                            cwd=BASE_DIR,
+                                            stdout=log_fp, stderr=subprocess.STDOUT)
+                except OSError as e:
+                    log_fp.close()
+                    _release_task_lock(script)
+                    _release_child_slot()
+                    results.append({'script': script, 'ok': False, 'error': f'启动失败: {e}'})
+                    continue
+
+                state = {'status': 'running', 'start': started.strftime('%Y-%m-%d %H:%M:%S'),
+                         'end': None, 'rc': None, 'duration': None,
+                         'log': log_name, 'pid': proc.pid}
+                _manual_state[script] = state
+        except Exception as e:
+            _release_task_lock(script)
+            _release_child_slot()
+            results.append({'script': script, 'ok': False, 'error': f'启动失败: {e}'})
+            continue
 
         threading.Thread(target=_reap_manual_process,
                          args=(script, proc, started, log_fp), daemon=True).start()
@@ -3120,7 +3276,7 @@ def api_cron_run_all_status():
 
 
 # ---------------------------------------------------------------------------
-# 历史数据初始化：可视化调用 run_update_history.py 回补历史数据
+# 历史数据初始化：可视化调用 backfill_history_data.py 回补历史数据
 #   - /backfill                 页面
 #   - /api/backfill/plan        POST：以 --dry-run 生成执行计划并返回文本
 #   - /api/backfill/run         POST：后台启动回补（单实例）
@@ -3129,7 +3285,7 @@ def api_cron_run_all_status():
 #   - /api/backfill/logs        GET：列出最近的回补日志文件
 #   日志写入 manual_logs/manual_backfill_*.log，复用 /api/cron_log 读取
 # ---------------------------------------------------------------------------
-_BACKFILL_SCRIPT = 'run_update_history.py'
+_BACKFILL_SCRIPT = 'backfill_history_data.py'
 _backfill_state = {'status': 'idle'}   # idle | running | success | failed | cancelled
 _backfill_lock = threading.Lock()
 _backfill_date_re = re.compile(r'^\d{8}$')
@@ -3216,7 +3372,7 @@ def _backfill_parse_params(data):
 
 
 def _backfill_build_cmd(params, dry_run):
-    """根据参数构造 run_update_history.py 的命令行参数列表。"""
+    """根据参数构造 backfill_history_data.py 的命令行参数列表。"""
     cmd = [_backfill_python(), os.path.join(BASE_DIR, _BACKFILL_SCRIPT)]
     if params['start']:
         cmd += ['--start', params['start']]
@@ -3279,7 +3435,7 @@ def api_backfill_plan():
     """功能：试运行预览：以 --dry-run 执行回补脚本，返回执行计划文本。
 
     方法：POST
-    参数：body 参数（run_update_history.py 的命令行参数，见 _backfill_parse_params）
+    参数：body 参数（backfill_history_data.py 的命令行参数，见 _backfill_parse_params）
     返回：JSON {ok, cmd, output, rc} / {error}"""
     params, err = _backfill_parse_params(request.get_json(silent=True))
     if err:
@@ -3428,6 +3584,8 @@ def api_strategies_run():
     scripts = payload.get('scripts') or []
     if not isinstance(scripts, list) or not scripts:
         return jsonify({'error': 'scripts 参数不能为空'}), 400
+    if len(scripts) > _MAX_SCRIPTS_PER_REQUEST:
+        return jsonify({'error': '单次最多启动 %d 个脚本' % _MAX_SCRIPTS_PER_REQUEST}), 400
 
     # 校验脚本名：必须是 select_*.py 或 find_*similar*.py 且文件存在
     valid_files = ({os.path.basename(p) for p in glob.glob(os.path.join(BASE_DIR, 'select_*.py'))}
@@ -3445,15 +3603,32 @@ def api_strategies_run():
     scripts_args = payload.get('scripts_args') or {}
     if not isinstance(scripts_args, dict):
         scripts_args = {}
+    # 只允许为本次提交的脚本传参，且参数名/数量/长度受限，避免透传任意命令行开关
+    script_set = {s.strip() for s in scripts if isinstance(s, str) and s.strip()}
+    for key, extra in scripts_args.items():
+        if key not in script_set:
+            return jsonify({'error': 'scripts_args 含未在 scripts 中的脚本：%s' % key}), 400
+        if not isinstance(extra, dict) or len(extra) > _MAX_SCRIPT_ARGS:
+            return jsonify({'error': 'scripts_args.%s 格式不合法（最多 %d 个参数）'
+                                     % (key, _MAX_SCRIPT_ARGS)}), 400
+        for k, v in extra.items():
+            if not _SCRIPT_ARG_KEY_RE.fullmatch(str(k)):
+                return jsonify({'error': 'scripts_args.%s 的参数名不合法：%s' % (key, k)}), 400
+            if v is not None and len(str(v)) > _SCRIPT_ARG_VALUE_MAX:
+                return jsonify({'error': 'scripts_args.%s.%s 的值过长（最多 %d 字符）'
+                                         % (key, k, _SCRIPT_ARG_VALUE_MAX)}), 400
 
     results = []
-    for script in scripts:
-        script = (script or '').strip()
+    for raw_script in scripts:
+        script = raw_script.strip() if isinstance(raw_script, str) else ''
         if not re.fullmatch(r'[A-Za-z0-9_]+\.py', script):
             results.append({'script': script, 'ok': False, 'error': '脚本名不合法'})
             continue
         if script not in valid_files:
             results.append({'script': script, 'ok': False, 'error': '不是有效的选股策略脚本'})
+            continue
+        if script in RETIRED_STRATEGY_FILES:
+            results.append({'script': script, 'ok': False, 'error': '该策略已下线，无法运行'})
             continue
         script_path = os.path.join(BASE_DIR, script)
         if not os.path.isfile(script_path):
@@ -3482,10 +3657,19 @@ def api_strategies_run():
                                 'error': '有并发请求正在启动此脚本，请稍后再试'})
             continue
 
+        # 全局并发名额：已满时跳过该脚本，避免一次批量把机器打满
+        if not _acquire_child_slot():
+            _release_task_lock(script)
+            results.append({'script': script, 'ok': False,
+                            'error': '系统并发任务已达上限（%d 个），已跳过'
+                                     % _MAX_RUNNING_CHILDREN})
+            continue
+
         try:
             with _manual_lock:
                 current = _manual_state.get(script)
                 if current and current.get('status') == 'running':
+                    _release_child_slot()
                     results.append({'script': script, 'ok': False,
                                     'error': '正在执行中，已跳过',
                                     'state': {k: v for k, v in current.items() if k != 'proc'}})
@@ -3503,6 +3687,7 @@ def api_strategies_run():
                                             stdout=log_fp, stderr=subprocess.STDOUT)
                 except OSError as e:
                     log_fp.close()
+                    _release_child_slot()
                     results.append({'script': script, 'ok': False, 'error': f'启动失败: {e}'})
                     continue
 
@@ -3511,6 +3696,9 @@ def api_strategies_run():
                          'log': log_name, 'pid': proc.pid, 'run_id': run_id,
                          'biz_date': target_date or None, 'proc': proc}
                 _manual_state[script] = state
+        except Exception:
+            _release_child_slot()
+            raise
         finally:
             # Popen 启动 + 内存状态写入完成 → 释放跨进程锁（后续请求靠内存 running 标记拦截）
             _release_task_lock(script)
@@ -3651,10 +3839,16 @@ def _parse_strategy_file(path):
     }
 
 
+# 已下线策略脚本：文件保留（历史数据仍可查），但不在选股策略/相似选股页面展示，也不再允许运行
+RETIRED_STRATEGY_FILES = {'select_wave23_scanner.py'}
+
+
 def _load_strategies_meta():
-    """扫描全部 select_*.py 和 find_*similar*.py（以股选股），按类别+文件名排序，结果按文件 mtime 缓存。"""
-    select_paths = sorted(glob.glob(os.path.join(BASE_DIR, 'select_*.py')))
-    find_paths = sorted(glob.glob(os.path.join(BASE_DIR, 'find_*similar*.py')))
+    """扫描全部 select_*.py 和 find_*similar*.py（相似选股），按类别+文件名排序，结果按文件 mtime 缓存。"""
+    select_paths = sorted(p for p in glob.glob(os.path.join(BASE_DIR, 'select_*.py'))
+                          if os.path.basename(p) not in RETIRED_STRATEGY_FILES)
+    find_paths = sorted(p for p in glob.glob(os.path.join(BASE_DIR, 'find_*similar*.py'))
+                        if os.path.basename(p) not in RETIRED_STRATEGY_FILES)
     all_paths = select_paths + find_paths
     sig = tuple((p, os.path.getmtime(p)) for p in all_paths)
     if _strategy_meta_cache.get('sig') != sig:
@@ -3789,6 +3983,8 @@ def api_strategy_analysis_window():
     future_rows = query_db(
         "SELECT DISTINCT trade_date FROM stock_daily_t WHERE trade_date>%s "
         "ORDER BY trade_date ASC LIMIT %s", (max_d, days))
+    if future_rows is None:
+        return jsonify({'error': '数据库连接失败'}), 500
     future_dates = [r['trade_date'] for r in future_rows]
     price_end = future_dates[-1] if future_dates else max_d
 
@@ -6742,6 +6938,78 @@ def api_my_strategy():
 
 _find_similar_state = {}   # {script: {status, start, end, rc, duration, log, pid, params}}
 
+# 相似选股批次结果表：每次运行存一批，永久保留历史批次与各自的模版股票标记
+FIND_SIMILAR_RESULT_DDL = """
+    CREATE TABLE IF NOT EXISTS find_similar_result_t (
+      batch_no VARCHAR(64) NOT NULL COMMENT '批次号(一次运行)',
+      script VARCHAR(120) NOT NULL COMMENT '选股脚本文件名',
+      strategy_name VARCHAR(120) NOT NULL COMMENT '策略名称',
+      template_code VARCHAR(16) NULL COMMENT '模版股票代码',
+      template_name VARCHAR(50) NULL COMMENT '模版股票名称',
+      start_date VARCHAR(10) NULL COMMENT '查询开始日期',
+      end_date VARCHAR(10) NULL COMMENT '查询结束日期',
+      result_date VARCHAR(8) NULL COMMENT '结果交易日',
+      threshold VARCHAR(24) NULL COMMENT '相似度阈值',
+      ts_code VARCHAR(12) NOT NULL COMMENT '股票代码',
+      stock_name VARCHAR(50) NULL COMMENT '股票名称',
+      similarity FLOAT NULL COMMENT '相似度(0~1)',
+      rank_no INT NULL COMMENT '批次内排名',
+      is_template TINYINT NOT NULL DEFAULT 0 COMMENT '是否模版股票本身',
+      industry VARCHAR(120) NULL COMMENT '行业分类',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (batch_no, ts_code),
+      KEY idx_script_created (script, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+"""
+
+INSERT_FIND_SIMILAR_RESULT_SQL = """
+    INSERT INTO find_similar_result_t
+      (batch_no, script, strategy_name, template_code, template_name, start_date,
+       end_date, result_date, threshold, ts_code, stock_name, similarity, rank_no,
+       is_template, industry)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
+_find_similar_table_ready = False
+
+
+def _ensure_find_similar_result_table():
+    """首次使用时建批次结果表（已存在则复用）。"""
+    global _find_similar_table_ready
+    if not _find_similar_table_ready:
+        _find_similar_table_ready = execute_db(FIND_SIMILAR_RESULT_DDL)
+    return _find_similar_table_ready
+
+
+def _find_similar_strategy_title(script):
+    """按脚本文件名取策略中文名（取不到时退回文件名）。"""
+    for m in _load_strategies_meta():
+        if m.get('file') == script:
+            return m.get('title') or m.get('strategy') or script
+    return script
+
+
+def _save_find_similar_batch(script, batch_no, params, template_code, template_name,
+                             result_date, stocks):
+    """把一次相似选股结果按批次落库；同批次重复保存先清空再写（幂等）。"""
+    if not batch_no or not stocks or not _ensure_find_similar_result_table():
+        return False
+    execute_db('DELETE FROM find_similar_result_t WHERE batch_no = %s', (batch_no,))
+    title = _find_similar_strategy_title(script)
+    threshold = params.get('min_similarity') or params.get('min_score') \
+        or params.get('threshold') or ''
+    start_date = (params.get('start') or '').strip().replace('-', '') or None
+    end_date = (params.get('end') or '').strip().replace('-', '') or None
+    ok = True
+    for idx, r in enumerate(stocks, 1):
+        ok = execute_db(INSERT_FIND_SIMILAR_RESULT_SQL, (
+            batch_no, script, title, template_code, template_name,
+            start_date, end_date, result_date, str(threshold),
+            r.get('ts_code'), r.get('stock_name'), r.get('score'),
+            idx, 1 if r.get('is_template') else 0, (r.get('industry') or '')[:120] or None,
+        )) and ok
+    return ok
+
 
 @app.route('/find_similar')
 def find_similar_page():
@@ -6765,12 +7033,14 @@ def api_find_similar_run():
     请求体：{script: 'find_ma5_shape_similar.py', args: {target: '301171.SZ', ...}}"""
     payload = request.get_json(silent=True) or {}
     script = (payload.get('script') or '').strip()
-    # 以股选股脚本白名单：find_*similar*.py（含量价特征余弦策略）
+    # 以股选股脚本白名单：find_*similar*.py
     if not re.fullmatch(r'find_[A-Za-z0-9_]*similar[A-Za-z0-9_]*\.py', script):
         return jsonify({'error': '脚本名不合法'}), 400
     script_path = os.path.join(BASE_DIR, script)
     if not os.path.isfile(script_path):
         return jsonify({'error': '脚本不存在'}), 400
+    if script in RETIRED_STRATEGY_FILES:
+        return jsonify({'error': '该策略已下线，无法运行'}), 400
 
     with _manual_lock:
         current = _find_similar_state.get(script)
@@ -6780,23 +7050,8 @@ def api_find_similar_run():
         # 构造命令行参数
         args_map = payload.get('args') or {}
         cmd_args = []
-        # find_cosine_vol_price_similar.py：--target/--start/--end/--threshold
-        if script == 'find_cosine_vol_price_similar.py':
-            target = (args_map.get('target') or '').strip()
-            if not target:
-                return jsonify({'error': '缺少目标股票代码或名称 target 参数'}), 400
-            cmd_args.extend(['--target', target])
-            start = (args_map.get('start') or '').strip()
-            end = (args_map.get('end') or '').strip()
-            if start:
-                cmd_args.extend(['--start', start])
-            if end:
-                cmd_args.extend(['--end', end])
-            threshold = args_map.get('threshold')
-            if threshold not in (None, ''):
-                cmd_args.extend(['--threshold', str(threshold)])
         # find_ma5_shape_similar.py：模板代码为位置参数，另需 --start/--end
-        elif script == 'find_ma5_shape_similar.py':
+        if script == 'find_ma5_shape_similar.py':
             target = (args_map.get('target') or args_map.get('code') or '').strip()
             if not target:
                 return jsonify({'error': '缺少模板股票代码 target/code 参数'}), 400
@@ -6821,16 +7076,7 @@ def api_find_similar_run():
             if min_similarity not in (None, ''):
                 cmd_args.extend(['--min-similarity', str(min_similarity)])
         else:
-            # find_dtw_vol_price_similar.py 用 --code/--start/--end
-            code = (args_map.get('code') or '').strip()
-            if code:
-                cmd_args.extend(['--code', code])
-            start = (args_map.get('start') or '').strip()
-            if start:
-                cmd_args.extend(['--start', start])
-            end = (args_map.get('end') or '').strip()
-            if end:
-                cmd_args.extend(['--end', end])
+            return jsonify({'error': '暂不支持的相似选股脚本: %s' % script}), 400
 
         # 通用可选参数
         min_score = args_map.get('min_score')
@@ -6843,19 +7089,29 @@ def api_find_similar_run():
         if window:
             cmd_args.extend(['--window', str(window)])
 
-        os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
-        started = datetime.now()
-        run_id = 'strategy_%s_%s' % (started.strftime('%Y%m%d_%H%M%S'),
-                                     script[:-3])
-        log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
-        log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
+        # 全局并发名额：已满时直接拒绝，避免连点把机器打满
+        if not _acquire_child_slot():
+            return jsonify({'error': '系统并发任务已达上限（%d 个），请稍后再试'
+                                     % _MAX_RUNNING_CHILDREN}), 429
+
         try:
-            proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
-                                    cwd=BASE_DIR,
-                                    stdout=log_fp, stderr=subprocess.STDOUT)
-        except OSError as e:
-            log_fp.close()
-            return jsonify({'error': f'启动失败: {e}'}), 500
+            os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
+            started = datetime.now()
+            run_id = 'strategy_%s_%s' % (started.strftime('%Y%m%d_%H%M%S'),
+                                         script[:-3])
+            log_name = 'manual_%s_%s.log' % (script[:-3], started.strftime('%Y%m%d_%H%M%S'))
+            log_fp = open(os.path.join(MANUAL_LOG_DIR, log_name), 'a', encoding='utf-8')
+            try:
+                proc = subprocess.Popen([sys.executable, script_path] + cmd_args,
+                                        cwd=BASE_DIR,
+                                        stdout=log_fp, stderr=subprocess.STDOUT)
+            except OSError as e:
+                log_fp.close()
+                _release_child_slot()
+                return jsonify({'error': f'启动失败: {e}'}), 500
+        except Exception:
+            _release_child_slot()
+            raise
 
         # biz_date 取模板结束日（代表选股目标日），无则 None
         biz_date = (args_map.get('end') or args_map.get('target') or '').strip() or None
@@ -6876,26 +7132,29 @@ def api_find_similar_run():
 
     # 后台收割进程
     def _reap_find_similar(script, proc, started, log_fp, run_id, biz_date):
-        proc.wait()
-        ended = datetime.now()
-        rc = proc.returncode
-        duration = round((ended - started).total_seconds(), 1)
-        end_str = ended.strftime('%Y-%m-%d %H:%M:%S')
-        log_fp.close()
-        with _manual_lock:
-            s = _find_similar_state.get(script)
-            if s:
-                s.update(status='success' if rc == 0 else 'failed',
-                         end=end_str, rc=rc, duration=duration)
-        # 回写 task_run_log_t 最终状态（同一 run_id → UPSERT 更新）
         try:
-            write_manual_run_log(script, 'success' if rc == 0 else 'failed',
-                                 s.get('start') if s else started.strftime('%Y-%m-%d %H:%M:%S'),
-                                 end_str, duration,
-                                 rc=rc, log=log_name, source='strategy',
-                                 biz_date=biz_date, run_id=run_id)
-        except Exception:
-            pass
+            proc.wait()
+            ended = datetime.now()
+            rc = proc.returncode
+            duration = round((ended - started).total_seconds(), 1)
+            end_str = ended.strftime('%Y-%m-%d %H:%M:%S')
+            log_fp.close()
+            with _manual_lock:
+                s = _find_similar_state.get(script)
+                if s:
+                    s.update(status='success' if rc == 0 else 'failed',
+                             end=end_str, rc=rc, duration=duration)
+            # 回写 task_run_log_t 最终状态（同一 run_id → UPSERT 更新）
+            try:
+                write_manual_run_log(script, 'success' if rc == 0 else 'failed',
+                                     s.get('start') if s else started.strftime('%Y-%m-%d %H:%M:%S'),
+                                     end_str, duration,
+                                     rc=rc, log=log_name, source='strategy',
+                                     biz_date=biz_date, run_id=run_id)
+            except Exception:
+                pass
+        finally:
+            _release_child_slot()
 
     threading.Thread(target=_reap_find_similar,
                      args=(script, proc, started, log_fp, run_id, biz_date),
@@ -7026,12 +7285,94 @@ def api_find_similar_results():
         'industry': r['industry'] or industry_map.get(r['ts_code']),
         'is_template': bool(template_code and r['ts_code'] == template_code),
     } for r in stock_rows]
+    # 按批次落库：保留每次选股结果与各自的模版股票标记（入库失败不影响本次返回）
+    batch_no = (s or {}).get('run_id') or ''
+    _save_find_similar_batch(script, batch_no, params, template_code, template_name,
+                             result_date, result_list)
+
     return jsonify({
         'template_code': template_code,
         'template_name': template_name,
         'result_date': result_date,
+        'batch_no': batch_no,
         'stocks': result_list,
     })
+
+
+@app.route('/api/find_similar_batches')
+def api_find_similar_batches():
+    """功能：返回某相似选股脚本的历史批次列表（每次运行一批，含各自的模版股票）。
+
+    方法：GET
+    参数：query/body 参数 script、limit（默认 50）
+    返回：JSON {batches: [{batch_no, strategy_name, template_code, template_name,
+                          start_date, end_date, result_date, threshold,
+                          stock_count, created_at}], error}"""
+    script = request.args.get('script', '').strip()
+    if not script:
+        return jsonify({'batches': []})
+    if not _ensure_find_similar_result_table():
+        return jsonify({'batches': [], 'error': '结果表不可用'}), 500
+    try:
+        limit = max(1, min(int(request.args.get('limit') or 50), 200))
+    except ValueError:
+        limit = 50
+    rows = query_db("""
+        SELECT batch_no,
+               MAX(strategy_name) AS strategy_name,
+               MAX(template_code) AS template_code,
+               MAX(template_name) AS template_name,
+               MAX(start_date) AS start_date,
+               MAX(end_date) AS end_date,
+               MAX(result_date) AS result_date,
+               MAX(threshold) AS threshold,
+               COUNT(*) AS stock_count,
+               MAX(created_at) AS created_at
+        FROM find_similar_result_t
+        WHERE script = %s
+        GROUP BY batch_no
+        ORDER BY created_at DESC
+        LIMIT %s
+    """, (script, limit))
+    batches = []
+    for r in rows or []:
+        if r.get('created_at') is not None:
+            r['created_at'] = str(r['created_at'])
+        batches.append(r)
+    return jsonify({'batches': batches})
+
+
+@app.route('/api/find_similar_batch')
+def api_find_similar_batch():
+    """功能：返回指定批次的相似选股明细（股票、相似度、是否模版股票本身）。
+
+    方法：GET
+    参数：query/body 参数 batch_no
+    返回：JSON {batch, rows, error}"""
+    batch_no = request.args.get('batch_no', '').strip()
+    if not batch_no:
+        return jsonify({'error': '缺少 batch_no 参数'}), 400
+    rows = query_db("""
+        SELECT ts_code, stock_name, similarity, rank_no, is_template, industry,
+               strategy_name, template_code, template_name, result_date,
+               start_date, end_date, threshold, created_at
+        FROM find_similar_result_t
+        WHERE batch_no = %s
+        ORDER BY rank_no, ts_code
+    """, (batch_no,))
+    if rows is None:
+        return jsonify({'error': '数据库连接失败'}), 500
+    if not rows:
+        return jsonify({'error': '批次不存在'}), 404
+    head = rows[0]
+    batch = {k: head.get(k) for k in ('strategy_name', 'template_code', 'template_name',
+                                      'result_date', 'start_date', 'end_date', 'threshold')}
+    batch['batch_no'] = batch_no
+    batch['stock_count'] = len(rows)
+    batch['created_at'] = str(head.get('created_at') or '')
+    for r in rows:
+        r['created_at'] = str(r.get('created_at') or '')
+    return jsonify({'batch': batch, 'rows': rows})
 
 
 @app.route('/api/kline_range')

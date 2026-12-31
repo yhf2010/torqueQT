@@ -180,7 +180,7 @@
   <a href="javascript:void(0)" data-pane="paneHistory" onclick="switchSubTab('paneHistory')">回测任务</a>
 </div>
 
-<!-- ===== 子页1：策略回测分析 ===== -->
+<!-- ===== 子页1：回测分析 ===== -->
 <div id="paneAnalysis" class="sub-pane">
   <div class="bar">
     <label>策略
@@ -767,7 +767,7 @@ function openTask(i) {
   if (!t) return;
   _activeTaskId = t.task_id;
   fillTaskForm(t);
-  switchSubTab('paneAnalysis');   // 进度/结果展示在策略回测分析页
+  switchSubTab('paneAnalysis');   // 进度/结果展示在回测分析页
   if (t.status === 'running') {
     startPolling(t.task_id);
   } else {

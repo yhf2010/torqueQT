@@ -10,7 +10,8 @@
 2. 近 40 个交易日（WAVE_WINDOW）存在有效二浪结构：
    1 浪起点取「窗口内最高收盘价之前的最低收盘价」（真实波段低点，不随窗口滑动漂移），
    第一波 ≥ 10 个交易日（MIN_FIRST_WAVE_DAYS），回调 ≥ 5 个交易日（MIN_ADJUST_DAYS）。
-3. 第一波涨幅（波段末日收盘价相对首日收盘价）≥ 15%。
+3. 第一波涨幅（波段末日收盘价相对首日收盘价）≥ 15%，且 1 浪起点至 1 浪顶涨幅须 > 20%
+   （MIN_FIRST_WAVE_GAIN_STRICT，强势一浪门槛）。
 4. 二浪底点（回调段最低收盘价）高于一浪起点收盘价至少 5%。
 5. 回调期间收盘价未有效跌破 MA30（允许 10% 误差，即收盘价 ≥ 当日 MA30 × 0.9）。
 6. 缩量回调：调整期平均成交额萎缩至放量上涨阶段平均成交额的 60% 以下
@@ -131,6 +132,7 @@ MIN_CIRC_MV_WAN = 1_000_000    # 流通市值≥100亿（circ_mv单位万元）
 MIN_TOTAL_MV_WAN = 1_000_000   # 总市值≥100亿（total_mv单位万元）
 MIN_AMOUNT_YI = 5.0            # 最新日成交额>5亿
 MIN_FIRST_WAVE_GAIN = 15.0     # 第一波涨幅≥15%
+MIN_FIRST_WAVE_GAIN_STRICT = 20.0  # 第一波（1浪起→1浪顶）涨幅须>20%（更严格的强度门槛）
 MIN_WAVE2_ABOVE_WAVE1_START = 5.0  # 二浪底点高于一浪起点至少5%
 MA30_BREAK_TOLERANCE = 0.90    # 回调收盘价不低于当日MA30×0.9（允许10%误差）
 MAX_ADJUST_VOL_RATIO = 0.60    # 调整期均量≤放量上涨阶段均量的60%
@@ -139,7 +141,7 @@ MIN_SHORT_STRENGTH = 65.0      # 已废弃（短线强弱得分条件已整体�
 
 
 def _filter_circ_mv(ctx):
-    """流通市值≥50亿。"""
+    """流通市值≥100亿。"""
     return (ctx['circ_mv'] or 0) >= MIN_CIRC_MV_WAN
 
 
@@ -153,6 +155,13 @@ def _filter_first_wave_gain(ctx):
     return (ctx['wave_ok']
             and ctx['first_wave_gain'] is not None
             and ctx['first_wave_gain'] >= MIN_FIRST_WAVE_GAIN)
+
+
+def _filter_first_wave_gain_strict(ctx):
+    """1浪起点至1浪顶涨幅须>20%（强势一浪门槛）。"""
+    return (ctx['wave_ok']
+            and ctx['first_wave_gain'] is not None
+            and ctx['first_wave_gain'] > MIN_FIRST_WAVE_GAIN_STRICT)
 
 
 def _filter_wave2_above_wave1_start(ctx):
@@ -181,7 +190,7 @@ def _filter_start_signal(ctx):
 
 
 def _filter_total_mv(ctx):
-    """总市值≥2亿。"""
+    """总市值≥100亿。"""
     return (ctx['total_mv'] or 0) >= MIN_TOTAL_MV_WAN
 
 
@@ -195,6 +204,7 @@ STOCK_FILTERS = [
     (f'流通市值<{MIN_CIRC_MV_WAN / 10000:g}亿', _filter_circ_mv),
     ('近40日无有效二浪结构', _filter_wave_structure),
     (f'第一波涨幅<{MIN_FIRST_WAVE_GAIN:g}%', _filter_first_wave_gain),
+    (f'1浪起点至1浪顶涨幅≤{MIN_FIRST_WAVE_GAIN_STRICT:g}%', _filter_first_wave_gain_strict),
     (f'2浪底点未高于1浪起点{MIN_WAVE2_ABOVE_WAVE1_START:g}%', _filter_wave2_above_wave1_start),
     ('回调收盘价有效跌破MA30(容差10%)', _filter_ma30_support),
     ('调整期量能未萎缩至放量期60%以下', _filter_shrink_volume),
@@ -386,14 +396,14 @@ def main():
     print("🌊 二浪日线选股策略")
     print("=" * 80)
     print("\n📊 选股逻辑：")
-    print("  0. 基础门槛：流通市值≥50亿、有效交易日≥45日")
-    print("  1. 第一波上涨：涨幅≥15%")
+    print(f"  0. 基础门槛：流通市值≥{MIN_CIRC_MV_WAN / 10000:g}亿、有效交易日≥{MIN_BARS}日")
+    print(f"  1. 第一波上涨：涨幅≥{MIN_FIRST_WAVE_GAIN:g}%，且1浪起点至1浪顶涨幅>{MIN_FIRST_WAVE_GAIN_STRICT:g}%")
     print(f"  2. 浪形位置：2浪底点高于1浪起点≥{MIN_WAVE2_ABOVE_WAVE1_START:g}%")
-    print("  2. 调整阶段：未跌破30日均线（允许10%的误差）")
-    print("  3. 量能特征：调整期间成交量较放量上涨阶段萎缩60%以下")
-    print("  4. 启动信号：今日涨幅≥5% OR 近3个交易日出现波谷")
-    print("  5. 市值门槛：流通市值≥50亿、总市值≥2亿")
-    print("  6. 流动性：成交额超过5亿")
+    print("  3. 调整阶段：未跌破30日均线（允许10%的误差）")
+    print("  4. 量能特征：调整期间成交量较放量上涨阶段萎缩60%以下")
+    print(f"  5. 启动信号：今日涨幅≥{MIN_TODAY_GAIN:g}% OR 近3个交易日出现波谷")
+    print(f"  6. 市值门槛：流通市值≥{MIN_CIRC_MV_WAN / 10000:g}亿、总市值≥{MIN_TOTAL_MV_WAN / 10000:g}亿")
+    print(f"  7. 流动性：成交额超过{MIN_AMOUNT_YI:g}亿")
     print("=" * 80)
 
     data = read_stock_data(days=120)
@@ -429,6 +439,8 @@ def main():
         print("\n" + "=" * 80)
         print("⚠️ 没有满足条件的股票")
         print("=" * 80)
+        # 当天无选股结果时清除该策略旧记录，避免页面/回测展示过时结果
+        record_selected_stocks(STRATEGY_NAME, [], max(r['trade_date'] for r in data))
 
 
 if __name__ == "__main__":
