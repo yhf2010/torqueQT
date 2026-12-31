@@ -7,7 +7,7 @@
 功能：run_daily_stock_tasks.sh 的 Python 版本，任务清单、执行顺序、批次划分、
 依赖关系、日志格式、单实例锁、失败重试与退出码完全对齐，可互相替换。
 
-任务编排（共 35 步 / 6 批）：
+任务编排（共 36 步 / 6 批）：
 
   第一批 数据更新（顺序执行，后一步依赖前一步写库结果）
     步骤1  指数日交易数据              update_stock_index_daily.py
@@ -22,7 +22,7 @@
     步骤10 股票技术面指标数据          update_stock_daily_factor.py
     步骤11 全市场短线强弱得分回填      update_stock_daily_short_strength.py
     步骤12 沪深交易所市场总貌数据      update_exchange_market_overview.py
-    步骤13 核心指数日K线               update_market_index_daily.py         （须先于步骤28回测）
+    步骤13 核心指数日K线               update_market_index_daily.py         （须先于步骤29回测）
     步骤14 ETF日线行情数据             update_etf_daily.py
     步骤15 中金所股指期货多空持仓      update_cffex_position.py
     步骤16 选股结果回测指标回填        update_strategy_selected_stock_daily.py（依赖步骤4、13）
@@ -31,25 +31,26 @@
     步骤19 股东人数                    update_stock_sharehold_num.py
     步骤20 公募基金持仓数据            update_public_fund_stock.py          （仅 4/8/10 月末）
     步骤21 公募基金份额数据            update_public_fund_share.py          （仅 4/8/10 月末）
+    步骤22 训练数据月度拉取            pull_*_history_data_as_csv.py        （仅每月 1 日/13 日）
 
   第二批 选股策略（依赖第一批行情与指标全部完成）
-    步骤22~27 近120日新高/涨停/二浪/底部反弹/波浪23/MA30斜率
+    步骤23~28 近120日新高/放量涨停回调/二浪日线/底部反弹/MA30走平/V型反转
 
   第三批 选股结果回测回填
-    步骤28 选股结果回测回填            backtest_strategy_results.py
-    步骤29 策略结果分析统计            calc_strategy_selected_stock_daily.py
+    步骤29 选股结果回测回填            backtest_strategy_results.py
+    步骤30 策略结果分析统计            calc_strategy_selected_stock_daily.py
 
   第四批 报告生成
-    步骤30 大盘指标体系                report_market_overview_metrix.py
-    步骤31 行业短线热度分析            calc_industry_heat_daily.py
+    步骤31 大盘指标体系                report_market_overview_metrix.py
+    步骤32 行业短线热度分析            calc_industry_heat_daily.py
 
   第五批 任务与数据监控
-    步骤32 股票监控预警扫描            monitor_stock_trigger_rule.py
-    步骤33 数据更新监控                monitor_data_update_complete.py
-    步骤34 任务运行监控                monitor_run_daily_tasks_complete.py
+    步骤33 股票监控预警扫描            monitor_stock_trigger_rule.py
+    步骤34 数据更新监控                monitor_data_update_complete.py
+    步骤35 任务运行监控                monitor_run_daily_tasks_complete.py
 
   第六批 删除历史分析报告
-    步骤35 删除历史分析报告            delete_stock_analysis_report_before_3d.py
+    步骤36 删除历史分析报告            delete_stock_analysis_report_before_3d.py
 
 运行状态标记（与 sh 版本一致，供「任务与数据监控」页判断“运行中”是否真实）：
   cron_logs/.run.lock                单实例锁目录（mkdir 原子性）
@@ -77,7 +78,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # 与 sh 版 export PYTHONIOENCODING=utf-8 对齐：Windows 控制台默认 GBK，
 # 日志里的 ✅/❌/🎉 会触发 UnicodeEncodeError 直接中断整轮任务
@@ -105,6 +106,13 @@ MAX_RETRY_TIMES = int(os.environ.get('MAX_RETRY_TIMES') or 3)
 
 # 公募基金披露节奏：一季报/半年报/三季报披露完成后才有新数据，其余日期跳过同步
 FUND_SYNC_DAYS = ('0430', '0831', '1031')
+
+# 训练数据（回测用 CSV）每月 1 日与 13 日各拉一次上一个自然月；13 日那次用于补拉修正
+TRAIN_SYNC_DAYS = ('01', '13')
+TRAIN_PULL_MARK = '__train_pull__'
+TRAIN_PULL_SCRIPTS = ('pull_stock_basic_history_data_as_csv.py',
+                      'pull_stock_history_data_as_csv.py',
+                      'pull_index_history_data_as_csv.py')
 
 # 跨平台虚拟环境解释器：Windows venv 为 .venv/Scripts/python.exe，类 Unix 为 .venv/bin/python3
 _win_py = os.path.join(BASE_DIR, '.venv', 'Scripts', 'python.exe')
@@ -137,19 +145,21 @@ STEPS = [
     # --periods 2 同时回补上一季度：4/30 那次会补上年报（1231），否则年报持仓永远不会被自动同步
     (20, '公募基金持仓数据', 'update_public_fund_stock.py', ['--periods', '2'], 1, True),
     (21, '公募基金份额数据', 'update_public_fund_share.py', [], 1, True),
-    (22, '近120日区间突破策略', 'select_newhigh_in_120d.py', [], 2, False),
-    (23, '当日涨停股票策略', 'select_limitup_1d.py', [], 2, False),
-    (24, '二浪日线选股策略', 'select_2wave_daily.py', [], 2, False),
-    (25, '底部反弹选股策略', 'select_bottom_bounce.py', [], 2, False),
-    (26, '40日ma30走平选股', 'select_ma30_smooth_40d.py', [], 2, False),
-    (27, '选股结果回测回填', 'backtest_strategy_results.py', [], 3, False),
-    (28, '策略结果分析统计', 'calc_strategy_selected_stock_daily.py', [], 3, False),
-    (29, '大盘指标体系', 'report_market_overview_metrix.py', [], 4, False),
-    (30, '行业短线热度分析', 'calc_industry_heat_daily.py', [], 4, False),
-    (31, '股票监控预警扫描', 'monitor_stock_trigger_rule.py', [], 5, False),
-    (32, '数据更新监控', 'monitor_data_update_complete.py', [], 5, False),
-    (33, '任务运行监控', 'monitor_run_daily_tasks_complete.py', [], 5, False),
-    (34, '删除历史分析报告', 'delete_stock_analysis_report_before_3d.py', [], 6, False),
+    (22, '训练数据月度拉取', TRAIN_PULL_MARK, [], 1, False),
+    (23, '近120日区间突破策略', 'select_newhigh_in_120d.py', [], 2, False),
+    (24, '当日涨停股票策略', 'select_limitup_1d.py', [], 2, False),
+    (25, '二浪日线选股策略', 'select_2wave_daily.py', [], 2, False),
+    (26, '底部反弹选股策略', 'select_bottom_bounce.py', [], 2, False),
+    (27, '40日ma30走平选股', 'select_ma30_smooth_40d.py', [], 2, False),
+    (28, 'V型反转选股策略', 'select_v_reverse.py', [], 2, False),
+    (29, '选股结果回测回填', 'backtest_strategy_results.py', [], 3, False),
+    (30, '策略结果分析统计', 'calc_strategy_selected_stock_daily.py', [], 3, False),
+    (31, '大盘指标体系', 'report_market_overview_metrix.py', [], 4, False),
+    (32, '行业短线热度分析', 'calc_industry_heat_daily.py', [], 4, False),
+    (33, '股票监控预警扫描', 'monitor_stock_trigger_rule.py', [], 5, False),
+    (34, '数据更新监控', 'monitor_data_update_complete.py', [], 5, False),
+    (35, '任务运行监控', 'monitor_run_daily_tasks_complete.py', [], 5, False),
+    (36, '删除历史分析报告', 'delete_stock_analysis_report_before_3d.py', [], 6, False),
 ]
 
 # 批次横幅（批次号 → 名称），日志正文格式与 sh 版本一致，供监控页解析
@@ -307,6 +317,30 @@ def fund_sync_day():
     return datetime.now().strftime('%m%d') in FUND_SYNC_DAYS
 
 
+def train_pull_day():
+    """今天是否为训练数据拉取日（每月 1 日 / 13 日）。"""
+    return datetime.now().strftime('%d') in TRAIN_SYNC_DAYS
+
+
+def prev_month_range():
+    """上一个自然月的起止日期（YYYYMMDD），用于月度训练数据拉取。"""
+    first = datetime.now().replace(day=1).date()
+    last = first - timedelta(days=1)
+    return last.replace(day=1).strftime('%Y%m%d'), last.strftime('%Y%m%d')
+
+
+def run_train_pull(no, total):
+    """步骤22：拉取上一个自然月的训练数据（3 个 pull 脚本依次执行，任一失败即停止）。"""
+    start, end = prev_month_range()
+    log('[步骤%d/%d] 训练数据区间：%s ~ %s' % (no, total, start, end))
+    for script in TRAIN_PULL_SCRIPTS:
+        log('[步骤%d/%d] 开始执行 %s（%s~%s）...' % (no, total, script, start, end))
+        if not run_with_retry(script, ['--start', start, '--end', end, '--overwrite']):
+            return False
+        log('[步骤%d/%d] ✅ %s 执行成功' % (no, total, script))
+    return True
+
+
 def main():
     global _heartbeat_thread
     # 先建日志目录再取锁：锁目录在 cron_logs 下，父目录不存在会让 mkdir 失败并被误判为“上一轮仍在运行”
@@ -348,18 +382,32 @@ def main():
                 prefix, title = BATCH_NAMES[batch]
                 log('========== %s任务：%s ==========' % (prefix, title))
 
-            log('[步骤%d/%d] 开始执行 %s (%s)...' % (no, total, name, script))
+            script_label = ('pull_*_history_data_as_csv.py'
+                            if script == TRAIN_PULL_MARK else script)
+            log('[步骤%d/%d] 开始执行 %s (%s)...' % (no, total, name, script_label))
 
             if month_end_only and not fund_sync_day():
                 log('[步骤%d/%d] ✅ %s (%s) 执行成功（非4/8/10月末，跳过同步）'
-                    % (no, total, name, script))
+                    % (no, total, name, script_label))
+                continue
+
+            if script == TRAIN_PULL_MARK:
+                if not train_pull_day():
+                    log('[步骤%d/%d] ✅ %s (%s) 执行成功（非每月1日/13日，跳过）'
+                        % (no, total, name, script_label))
+                    continue
+                if not run_train_pull(no, total):
+                    log('[步骤%d/%d] ❌ %s (%s) 执行失败，停止任务'
+                        % (no, total, name, script_label))
+                    return 1
+                log('[步骤%d/%d] ✅ %s (%s) 执行成功' % (no, total, name, script_label))
                 continue
 
             if not run_with_retry(script, args):
-                log('[步骤%d/%d] ❌ %s (%s) 执行失败，停止任务' % (no, total, name, script))
+                log('[步骤%d/%d] ❌ %s (%s) 执行失败，停止任务' % (no, total, name, script_label))
                 return 1
 
-            log('[步骤%d/%d] ✅ %s (%s) 执行成功' % (no, total, name, script))
+            log('[步骤%d/%d] ✅ %s (%s) 执行成功' % (no, total, name, script_label))
 
         log('==========================================')
         log('🎉 所有任务执行完成！')
