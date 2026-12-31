@@ -422,6 +422,50 @@ DELETE_BACKTEST_SQL = """
 """
 
 
+def delete_backtest_task(task_id):
+    """删除一条回测任务记录，并清理该任务保存的回测明细。
+
+    明细按「策略+起止日期」存储，可能被多个任务共用：
+    仅当没有其它任务共用同一「策略+区间」时才删除明细，避免误删他人可查看的结果。
+    running 中的任务不允许删除（调用方应先判断/停止）。
+
+    返回：{'ok': True, 'deleted_results': N} 或 {'ok': False, 'error': '...'}
+    """
+    task = get_backtest_task(task_id)
+    if not task:
+        return {'ok': False, 'error': '任务不存在'}
+    if task.get('status') == 'running':
+        return {'ok': False, 'error': '任务正在运行，请先停止后再删除'}
+
+    conn = get_mysql_connection()
+    if not conn:
+        return {'ok': False, 'error': '数据库连接失败'}
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT COUNT(*) AS n FROM backtest_task_t "
+                "WHERE strategy = %s AND start_date = %s AND end_date = %s "
+                "AND task_id <> %s",
+                (task['strategy'], task['start_date'], task['end_date'], task_id))
+            shared = (cursor.fetchone() or {}).get('n') or 0
+            deleted_results = 0
+            if not shared:
+                cursor.execute(DELETE_BACKTEST_SQL,
+                               (task['strategy'], task['start_date'], task['end_date']))
+                deleted_results = cursor.rowcount or 0
+            cursor.execute("DELETE FROM backtest_task_t WHERE task_id = %s", (task_id,))
+            if not (cursor.rowcount or 0):
+                conn.rollback()
+                return {'ok': False, 'error': '任务记录删除失败'}
+        conn.commit()
+        return {'ok': True, 'deleted_results': deleted_results}
+    except Exception as e:
+        conn.rollback()
+        return {'ok': False, 'error': str(e)}
+    finally:
+        close_connection(conn)
+
+
 def save_backtest_result(result, strategy_file=None):
     """将回测结果保存到 strategy_backtest_result_t 表。
 

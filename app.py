@@ -5185,6 +5185,43 @@ def api_backtest_task_stop():
     return jsonify({'ok': bool(affected), 'status': 'stopped'})
 
 
+@app.route('/api/backtest_task_delete', methods=['POST'])
+def api_backtest_task_delete():
+    """功能：删除一条回测任务记录（连同其保存的回测明细）。
+
+    方法：POST
+    参数：body 参数 task_id
+    返回：JSON {ok, deleted_results}；JSON {error}
+
+    运行中的任务需先停止；无其它任务共用同一「策略+区间」时才删除明细结果。"""
+    data = request.get_json(silent=True) or {}
+    task_id = (data.get('task_id') or '').strip()
+    if not task_id:
+        return jsonify({'error': '缺少 task_id'}), 400
+
+    from backtest_backend import get_backtest_task, delete_backtest_task
+    task = get_backtest_task(task_id)
+    if not task:
+        return jsonify({'error': '任务不存在'}), 404
+    account = session.get('account') or ''
+    if task.get('account') != account:
+        return jsonify({'error': '无权删除他人任务'}), 403
+
+    with _backtest_tasks_lock:
+        running = _backtest_tasks.get(task_id) or {}
+        if running.get('status') == 'running':
+            return jsonify({'error': '任务正在运行，请先停止后再删除'}), 409
+        res = delete_backtest_task(task_id)
+        if res.get('ok'):
+            _backtest_tasks.pop(task_id, None)
+            _backtest_stop_events.pop(task_id, None)
+
+    if not res.get('ok'):
+        err = res.get('error') or '删除失败'
+        return jsonify({'error': err}), (409 if '正在运行' in err else 500)
+    return jsonify({'ok': True, 'deleted_results': res.get('deleted_results', 0)})
+
+
 @app.route('/api/backtest_tasks_recent')
 def api_backtest_tasks_recent():
     """功能：返回回测任务列表（读 backtest_task_t 注册表，重启不丢失）。

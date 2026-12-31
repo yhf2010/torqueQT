@@ -56,6 +56,9 @@
   .bar label { font-size: 13px; color: #555; display: flex; align-items: center; gap: 6px; }
   .bar select, .bar input[type="date"] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 13px; }
   .bar input[type="date"] { width: 145px; font-family: inherit; cursor: pointer; }
+  /* 账号下拉固定为当前登录账号，禁用后保持可读的灰度样式 */
+  .bar select:disabled { background: #f1f3f4; color: #555; cursor: default;
+                         opacity: 1; -webkit-text-fill-color: #555; }
   .bar button { padding: 6px 14px; border: none; border-radius: 6px; background: #1a73e8; color: #fff;
                 font-size: 13px; cursor: pointer; }
   .bar button:hover { background: #1558b0; }
@@ -141,6 +144,8 @@
   .act-btn.stop { background: #d93025; }
   .act-btn.stop:disabled { background: #bbb; cursor: default; }
   .act-btn.rerun { background: #1a73e8; }
+  .act-btn.del { background: #f1f3f4; color: #d93025; margin-left: 6px; }
+  .act-btn.del:hover { background: #fce8e6; }
   .mini-progress { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #666; }
   .mini-progress .track { width: 70px; height: 6px; background: #d6e3f7; border-radius: 3px; overflow: hidden; }
   .mini-progress .fill { height: 100%; background: #1a73e8; }
@@ -271,10 +276,24 @@ function loadStrategies() {
     .catch(() => {});
 }
 
+// 回测分析默认日期：起始日固定为 2016-01-10，结束日取最近一个交易日
+function initDefaultDates() {
+  document.getElementById('startDate').value = '2016-01-10';
+  return fetch('/api/latest_trade_date')
+    .then(r => r.json())
+    .then(d => {
+      const v = d && d.latest_date;
+      if (v && v.length === 8) {
+        document.getElementById('endDate').value =
+          v.slice(0, 4) + '-' + v.slice(4, 6) + '-' + v.slice(6, 8);
+      }
+    })
+    .catch(() => {});
+}
+
 function resetForm() {
   document.getElementById('strategy').value = '';
-  document.getElementById('startDate').value = '';
-  document.getElementById('endDate').value = '';
+  initDefaultDates();
 }
 
 // ---- 异步回测任务：支持最多 3 个策略并发，前端同时轮询多个任务 ----
@@ -284,6 +303,7 @@ let _starting = false;
 let _activeTaskIds = [];        // 在途（执行中 + 排队）任务，逐个轮询
 let _taskSnapshots = {};        // task_id → 最近一次状态快照
 const _MAX_CONCURRENCY = 3;
+const _etaHist = {};    // task_id → [{ts, done}] 采样点，用于实时估算剩余时间
 
 function isActiveTask(id) { return _activeTaskIds.indexOf(id) >= 0; }
 
@@ -337,6 +357,36 @@ function hideTaskBanner() {
   document.getElementById('taskBanner').style.display = 'none';
 }
 
+// 秒数 → 中文时长
+function fmtDuration(sec) {
+  if (!isFinite(sec) || sec < 0) return '—';
+  sec = Math.round(sec);
+  if (sec < 60) return sec + ' 秒';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  if (m < 60) return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+  return Math.floor(m / 60) + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
+}
+
+// 按最近约 30 秒的扫描速度估算剩余时间（采样不足时返回空串，界面显示“估算中…”）
+function estimateEta(task) {
+  const p = task.progress || {};
+  const total = p.total || 0, done = p.done || 0;
+  if (!total || !_currentTaskId) return '';
+  if (done >= total) return '扫描完成，即将进入指标计算';
+  const now = Date.now();
+  const hist = _etaHist[_currentTaskId] || (_etaHist[_currentTaskId] = []);
+  hist.push({ts: now, done: done});
+  while (hist.length > 2 && now - hist[0].ts > 30000) hist.shift();
+  const first = hist[0];
+  const dt = (now - first.ts) / 1000;
+  const dd = done - first.done;
+  if (dt < 4 || dd <= 0) return '剩余时间估算中…';
+  const rate = dd / dt;                       // 交易日/秒
+  const remain = (total - done) / rate;
+  return '预计还需 ' + fmtDuration(remain)
+    + '（按最近 ' + Math.round(dt) + ' 秒速度 ' + rate.toFixed(2) + ' 个交易日/秒）';
+}
+
 function renderRunningView(task) {
   showTaskBanner();
   const area = document.getElementById('resultArea');
@@ -353,11 +403,16 @@ function renderRunningView(task) {
     ? '正在计算回测指标…'
     : ('正在按交易日扫描符合策略的股票… '
        + (task.progress ? task.progress.done + '/' + task.progress.total : ''))));
+  // 扫描阶段实时估算剩余时间（排队/计算指标/停止中不估算）
+  const etaText = (task.stage === 'queued' || task.stage === 'computing'
+                   || task.stage === 'stopping') ? '' : estimateEta(task);
   area.innerHTML =
     '<div class="empty"><div class="icon">⏳</div>'
     + '<div class="progress-wrap">'
     + '<div class="progress-text">' + stageText + '</div>'
     + '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>'
+    + (etaText ? '<div class="progress-text" style="color:#1a73e8">'
+                 + etaText + '</div>' : '')
     + '<div class="progress-text" style="color:#aaa">任务开始于 ' + task.start
     + '，可切换到其他页面，完成后结果会自动保存</div>'
     + '</div></div>';
@@ -428,11 +483,6 @@ function confirmSubmitTask() {
         return;
       }
       startPolling(data.task_id);
-      // 新任务归属当前账号，账号筛选切回当前账号后再刷新列表
-      const acctSel = document.getElementById('savedAccount');
-      if (_account && acctSel.value !== _account) {
-        acctSel.value = _account;
-      }
       loadTaskList();
     })
     .catch(() => {
@@ -484,6 +534,7 @@ function pollTask() {
         if (task.error) {               // 404：服务重启，任务状态丢失
           removeActiveTask(id);
           delete _taskSnapshots[id];
+          delete _etaHist[id];
           if (id === _currentTaskId) {
             _currentTaskId = null;
             renderNotice('ℹ️', task.error);
@@ -493,6 +544,7 @@ function pollTask() {
         _taskSnapshots[id] = task;
         if (task.status === 'running') return;
         removeActiveTask(id);
+        delete _etaHist[id];
         finishedAny = true;
         // 只有聚焦任务结束才改写结果区，其余任务结束只刷新列表
         if (id === _currentTaskId) applyFinishedTask(task);
@@ -639,6 +691,7 @@ const _accountReady = fetch('/api/current_user')
 
 // 初始化：等账号就绪 → 策略下拉 + 账号下拉（默认当前账号）→ 任务列表 → 接管在途任务
 _accountReady
+  .then(() => initDefaultDates())
   .then(() => loadStrategies())
   .then(_fillSavedStrategy)
   .then(_fillSavedAccounts)
@@ -708,7 +761,9 @@ function actionCell(t, i) {
       + (stopping ? '停止中' : '停止') + '</button>';
   }
   return '<button class="act-btn rerun" '
-    + 'onclick="event.stopPropagation();rerunTask(' + i + ')">重新执行</button>';
+    + 'onclick="event.stopPropagation();rerunTask(' + i + ')">重新执行</button>'
+    + '<button class="act-btn del" '
+    + 'onclick="event.stopPropagation();deleteTask(' + i + ')">删除</button>';
 }
 
 function renderTaskList(tasks) {
@@ -801,6 +856,29 @@ function stopTask(i) {
     .catch(() => alert('停止请求失败，请重试'));
 }
 
+// 删除单条回测记录（运行中的任务需先停止），删除后刷新列表
+function deleteTask(i) {
+  const t = _taskList[i];
+  if (!t) return;
+  fetch('/api/backtest_task_delete', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({task_id: t.task_id})
+  })
+    .then(r => r.json())
+    .then(data => {
+      if (data.error) { alert(data.error); return; }
+      // 当前正在查看该任务 → 清空结果区
+      if (_currentTaskId === t.task_id) {
+        _currentTaskId = null;
+        hideTaskBanner();
+        renderNotice('🗑️', '该回测记录已删除');
+      }
+      loadTaskList();
+    })
+    .catch(() => alert('删除请求失败，请重试'));
+}
+
 // 以原策略+日期范围重新发起一个任务（任务名自动生成）
 function rerunTask(i) {
   const t = _taskList[i];
@@ -824,8 +902,7 @@ function rerunTask(i) {
     .then(r => r.json())
     .then(data => {
       if (data.error) { alert(data.error); return; }
-      // 账号筛选切回当前账号并刷新列表，跳到分析页接管进度
-      document.getElementById('savedAccount').value = _account;
+      // 跳到分析页接管进度并刷新任务列表
       switchSubTab('paneAnalysis');
       startPolling(data.task_id);
       loadTaskList();
@@ -850,29 +927,20 @@ function _fillSavedStrategy() {
     .catch(() => {});
 }
 
-// 填充任务筛选的账号下拉，默认选中当前登录账号
+// 账号筛选固定为当前登录账号，不可切换（回测任务按登录账号隔离）
 function _fillSavedAccounts() {
-  return fetch('/api/backtest_accounts')
-    .then(r => r.json())
-    .then(data => {
-      const sel = document.getElementById('savedAccount');
-      const accounts = data.accounts || [];
-      // 确保当前账号在列表中
-      if (_account && !accounts.includes(_account)) accounts.unshift(_account);
-      accounts.forEach(a => {
-        const opt = document.createElement('option');
-        opt.value = a;
-        opt.textContent = a;
-        sel.appendChild(opt);
-      });
-      sel.value = _account || (accounts[0] || '');
-    })
-    .catch(() => {});
+  const sel = document.getElementById('savedAccount');
+  sel.innerHTML = '';
+  const opt = document.createElement('option');
+  opt.value = _account;
+  opt.textContent = _account || '（未获取到账号）';
+  sel.appendChild(opt);
+  sel.value = _account;
+  sel.disabled = true;
+  return Promise.resolve();
 }
 
-// 账号/策略切换即触发查询
-document.getElementById('savedAccount')
-  .addEventListener('change', () => { stopPolling(); loadTaskList(); });
+// 策略切换即触发查询（账号固定为当前登录账号，无需切换）
 document.getElementById('savedStrategy')
   .addEventListener('change', loadTaskList);
 </script>

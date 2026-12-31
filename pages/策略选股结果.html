@@ -89,6 +89,9 @@
                              background: #1a73e8; color: #fff; font-size: 13px; cursor: pointer; }
   .run-panel .head button.run-all { background: #0f9d58; }
   .run-panel .head button:disabled { background: #bbb; cursor: not-allowed; }
+  /* 运行中：按钮保持蓝色（含 disabled 状态），与状态标签的蓝色一致 */
+  .run-panel .head button.run-all.running,
+  .run-panel .head button.run-all.running:disabled { background: #1a73e8; }
   .run-panel .head #selCount { font-size: 13px; color: #666; }
   .strategy-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
                    gap: 6px 16px; }
@@ -638,7 +641,8 @@ async function runStrategies() {
 
   // 立即上锁+禁用按钮（必须在任何 await 之前，防止快速双击导致重复提交）
   const btn = document.getElementById('runBtn');
-  btn.disabled = true; btn.textContent = '启动中…';
+  btn.disabled = true; btn.textContent = '运行中...';
+  btn.classList.add('running');
   _runBusy = true;
 
   // 先查后端是否已有 running 中的脚本（多 Flask 进程/跨标签页场景）
@@ -649,7 +653,7 @@ async function runStrategies() {
     const conflict = scripts.filter(s => runningNow[s] && runningNow[s].status === 'running');
     if (conflict.length) {
       alert('以下策略已在运行中，请勿重复提交：\n' + conflict.join('\n'));
-      btn.disabled = false; btn.textContent = '运行策略'; _runBusy = false;
+      btn.disabled = false; btn.textContent = '运行策略'; btn.classList.remove('running'); _runBusy = false;
       return;
     }
   } catch (e) { /* 查询失败不阻断 */ }
@@ -665,7 +669,7 @@ async function runStrategies() {
       body: JSON.stringify(body)
     });
     const d = await r.json();
-    if (d.error) { alert(d.error); btn.disabled = false; btn.textContent = '运行策略'; _runBusy = false; return; }
+    if (d.error) { alert(d.error); btn.disabled = false; btn.textContent = '运行策略'; btn.classList.remove('running'); _runBusy = false; return; }
     // 标记每个策略的启动结果
     (d.results || []).forEach(r => {
       if (r.ok) setScriptStatus(r.script, 'running', '运行中');
@@ -675,7 +679,7 @@ async function runStrategies() {
     startStatusPolling(scripts);   // 轮询内会在全部完成后恢复按钮
   } catch (err) {
     alert('启动失败: ' + err);
-    btn.disabled = false; btn.textContent = '运行策略';
+    btn.disabled = false; btn.textContent = '运行策略'; btn.classList.remove('running');
     _runBusy = false;
   }
 }
@@ -703,7 +707,7 @@ function startStatusPolling(scripts) {
         }
         if (allDone) {
           clearInterval(_statusTimer); _statusTimer = null;
-          btn.disabled = false; btn.textContent = '运行策略';
+          btn.disabled = false; btn.textContent = '运行策略'; btn.classList.remove('running');
           _runBusy = false;
         }
       }).catch(() => {});
