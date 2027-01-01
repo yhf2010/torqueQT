@@ -16,10 +16,10 @@
 2. 最新一个有市值记录的交易日总市值 total_mv ≥ 100 亿（1,000,000 万元）。
 3. 近 200 个交易日 最低收盘价 / 最高收盘价 < 50%（下跌空间足够）。
 4. 上述最低收盘价出现在最近 30 个交易日内。
-5. 最近 5 个交易日同时满足：
-   a. 至少有 3 根阳线（close > open）；
-   b. 至少有 1 个交易日涨幅 > 5%；
-   c. 涨幅最大的一天的成交量 ≥ 其余 4 个交易日平均成交量的 2 倍。
+5. 最近 2 个交易日中至少 1 天同时满足：
+   a. 当日涨幅 > 8%；
+   b. 当日成交额 > 前 5 个交易日平均成交额的 2.5 倍；
+   c. 当日成交额 > 5 亿元。
 
 选股结果写入 strategy_selected_stock_daily_t 表（便于回测）。
 """
@@ -44,10 +44,11 @@ MIN_BARS = 200               # 有效交易日下限（近200个交易日）
 MIN_TOTAL_MV_WAN = 1_000_000 # 最新日总市值下限（万元）= 100亿
 RANGE_MAX_RATIO = 0.50       # 近200日 最低收盘/最高收盘 上限
 RECENT_DAYS = 30             # 最低收盘价须出现在最近N个交易日内
-RECENT_5D_DAYS = 5           # 近5日量价形态观察窗口
-MIN_YANG_COUNT = 3           # 近5日阳线数量下限
-MIN_GAIN_PCT = 5.0           # 近5日单日最大涨幅下限（%）
-VOL_MULTIPLE = 2.0           # 最大涨幅日成交量 / 其余日均量 下限
+SIGNAL_DAYS = 2              # 启动信号观察窗口（最近N个交易日）
+MIN_GAIN_PCT = 8.0           # 信号日单日涨幅下限（%）
+AMOUNT_AVG_DAYS = 5          # 平均成交额参考天数（信号日之前N个交易日）
+AMOUNT_MULTIPLE = 2.5        # 信号日成交额 / 前N日平均成交额 下限
+MIN_AMOUNT_QIAN = 500_000    # 信号日成交额下限（千元）= 5 亿元
 
 
 # ---------- 工具函数 ----------
@@ -79,7 +80,7 @@ def get_last_n_trade_dates(target_date, n):
 def read_stock_data(start_date, end_date):
     """
     读取 stock_daily_t + stock_daily_basic_info_t 在 [start_date, end_date] 区间，
-    LEFT JOIN 按 ts_code + trade_date，获取 close/total_mv
+    LEFT JOIN 按 ts_code + trade_date，获取 open/close/vol/amount/total_mv
     """
     conn = get_mysql_connection()
     if not conn:
@@ -93,6 +94,7 @@ def read_stock_data(start_date, end_date):
             d.open,
             d.close,
             d.vol,
+            d.amount,
             b.total_mv
         FROM stock_daily_t d
         LEFT JOIN stock_daily_basic_info_t b
@@ -148,28 +150,28 @@ def _filter_min_in_recent(records):
     return any(r['close'] == min_close for r in window[-RECENT_DAYS:])
 
 
-def _filter_recent_5d_pattern(records):
-    """近5日：阳线≥3根、至少1日涨幅>5%、最大涨幅日量≥其余日均量2倍。"""
-    window = records[-RECENT_5D_DAYS:]
-    yang = sum(1 for r in window if r['close'] > r['open'])
-    if yang < MIN_YANG_COUNT:
+def _filter_recent_signal(records):
+    """近2个交易日内至少1天：涨幅>8%、成交额>前5日均额2.5倍、且成交额>5亿。"""
+    n = len(records)
+    if n < AMOUNT_AVG_DAYS + 1:
         return False
-    gains, vols = [], []
-    for i, r in enumerate(window):
-        prev_close = records[len(records) - RECENT_5D_DAYS + i - 1]['close']
+    for i in range(max(n - SIGNAL_DAYS, 1), n):
+        prev_close = records[i - 1]['close']
+        cur = records[i]
         if prev_close <= 0:
-            return False
-        gains.append((r['close'] - prev_close) / prev_close * 100)
-        vols.append(r['vol'])
-    max_gain = max(gains)
-    if max_gain <= MIN_GAIN_PCT:
-        return False
-    idx = gains.index(max_gain)
-    others = [v for j, v in enumerate(vols) if j != idx]
-    avg_other = sum(others) / len(others) if others else 0.0
-    if avg_other <= 0:
-        return False
-    return vols[idx] >= avg_other * VOL_MULTIPLE
+            continue
+        gain = (cur['close'] - prev_close) / prev_close * 100
+        if gain <= MIN_GAIN_PCT:
+            continue
+        if cur['amount'] <= MIN_AMOUNT_QIAN:
+            continue
+        base = [r['amount'] for r in records[i - AMOUNT_AVG_DAYS:i]]
+        avg_amount = sum(base) / len(base) if base else 0.0
+        if avg_amount <= 0:
+            continue
+        if cur['amount'] > avg_amount * AMOUNT_MULTIPLE:
+            return True
+    return False
 
 
 # 过滤条件注册表：每个条件为 (淘汰原因名称, 函数)；函数入参为该股票记录（按日期升序、已剔除close<=0脏数据），返回 True=通过
@@ -178,8 +180,9 @@ STOCK_FILTERS = [
     (f'最新日总市值<{MIN_TOTAL_MV_WAN/10000:.0f}亿', _filter_total_mv),
     (f'近{MIN_BARS}日最低/最高收盘>={RANGE_MAX_RATIO*100:.0f}%', _filter_200d_range),
     (f'最低收盘价不在近{RECENT_DAYS}个交易日内', _filter_min_in_recent),
-    (f'近{RECENT_5D_DAYS}日阳线<{MIN_YANG_COUNT}根/无涨幅>{MIN_GAIN_PCT:g}%/最大涨幅日量不足{VOL_MULTIPLE:g}倍',
-     _filter_recent_5d_pattern),
+    (f'近{SIGNAL_DAYS}日无涨幅>{MIN_GAIN_PCT:g}%且成交额>{MIN_AMOUNT_QIAN/100000:g}亿、'
+     f'>{AMOUNT_MULTIPLE:g}倍前{AMOUNT_AVG_DAYS}日均额的交易日',
+     _filter_recent_signal),
 ]
 
 
@@ -204,6 +207,7 @@ def analyze_stocks(data):
             'open':       float(record['open'] or 0),
             'close':      float(record['close'] or 0),
             'vol':        float(record['vol'] or 0),
+            'amount':     float(record['amount'] or 0),
             'total_mv':   float(total_mv) if total_mv is not None else 0.0,
         })
 
@@ -281,15 +285,15 @@ def main():
     target_date = get_target_date()
 
     print("=" * 80)
-    print("📊 底部反弹选股策略 (200日深调空间+最低点近30日+近5日放量启动)")
+    print("📊 底部反弹选股策略 (200日深调空间+最低点近30日+近2日放量大涨启动)")
     print("=" * 80)
     print("\n📊 选股逻辑：")
     print(f"  1. 股票范围：沪深A股；有效交易日 ≥ {MIN_BARS}日")
     print(f"  2. 最新日总市值 ≥ {MIN_TOTAL_MV_WAN/10000:.0f}亿")
     print(f"  3. 近{MIN_BARS}个交易日 最低收盘价/最高收盘价 < {RANGE_MAX_RATIO*100:.0f}%")
     print(f"  4. 最低收盘价出现在最近{RECENT_DAYS}个交易日内")
-    print(f"  5. 近{RECENT_5D_DAYS}日：阳线≥{MIN_YANG_COUNT}根、至少1日涨幅>{MIN_GAIN_PCT:g}%、"
-          f"最大涨幅日量≥其余日均量{VOL_MULTIPLE:g}倍")
+    print(f"  5. 近{SIGNAL_DAYS}日至少1日：涨幅>{MIN_GAIN_PCT:g}%、"
+          f"成交额>{MIN_AMOUNT_QIAN/100000:g}亿且>{AMOUNT_MULTIPLE:g}倍前{AMOUNT_AVG_DAYS}日均额")
     print("=" * 80)
 
     # ---------- 步骤A：获取最近 200 个交易日 ----------

@@ -151,11 +151,11 @@
   </div>
 
   <section class="card">
-    <p class="hint">提示：本页展示「策略回测 → 策略选股结果 → 条件选股」页面点击【运行策略】后提交的选股脚本任务（select_*.py / find_similar_*.py）；明细日志取自 manual_logs/。</p>
+    <p class="hint">提示：本页展示「策略回测 → 策略选股结果 → 条件选股」页面点击【运行策略】后提交的选股脚本任务（select_*.py / find_similar_*.py），以及「智能分析」页面提交的个股分析任务（analyze.py）；明细日志取自 manual_logs/。</p>
     <table>
       <thead><tr>
         <th style="width:60px">序号</th>
-        <th class="left">策略名称</th>
+        <th class="left">任务名称</th>
         <th style="width:210px">脚本文件</th>
         <th style="width:110px">目标日期</th>
         <th style="width:90px">状态</th>
@@ -252,7 +252,7 @@ function render() {
   const tasks = fv ? allTasks.filter(t => t.status === fv) : allTasks;
 
   if (!tasks.length) {
-    taskBody.innerHTML = '<tr><td colspan="10" class="empty">暂无手动任务记录（条件选股页面点击【运行策略】后在此展示）</td></tr>';
+    taskBody.innerHTML = '<tr><td colspan="10" class="empty">暂无手动任务记录（条件选股页面点击【运行策略】或智能分析页面提交分析后在此展示）</td></tr>';
     return;
   }
 

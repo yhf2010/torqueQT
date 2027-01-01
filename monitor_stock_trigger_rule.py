@@ -4,6 +4,8 @@
 
 扫描 stock_monitor_rule_t 中所有处于有效期内的监控规则，按最新交易日行情判断
 是否触发预警；触发后写入 stock_monitor_log_t（同一规则同一交易日只记录一次）。
+写入后滚动清理：仅保留最近 KEEP_TRADE_DAYS（默认 2）个交易日的预警记录，
+即每次写入最新交易日后删除最早一个交易日的记录。
 
 规则类型（rule_type）：
   - break_resistance：放量突破压力位（收盘价上穿压力位 且（成交量≥前N日均量的M倍 或 涨幅≥X%））
@@ -27,6 +29,9 @@ import sys
 from datetime import datetime
 
 from module_mysql_connection import get_mysql_connection, close_connection
+
+# 预警记录滚动保留的交易日数：每次扫描写入最新交易日后，删除更早交易日的记录
+KEEP_TRADE_DAYS = 2
 
 RULE_TYPE_NAMES = {
     'break_resistance': '放量突破压力位',
@@ -295,6 +300,20 @@ def evaluate_rule(rule, rows, resistance, support, trade_date):
     return False, ''
 
 
+def prune_old_logs(cur, keep=KEEP_TRADE_DAYS):
+    """滚动清理 stock_monitor_log_t：只保留最近 keep 个交易日的记录，删除更早交易日的记录。
+
+    返回 (删除行数, 删除的截止交易日)；表中交易日数不超过 keep 时不做删除。
+    """
+    cur.execute("SELECT DISTINCT trade_date FROM stock_monitor_log_t ORDER BY trade_date DESC")
+    dates = [r['trade_date'] for r in cur.fetchall()]
+    if len(dates) <= keep:
+        return 0, None
+    cutoff = dates[keep - 1]      # 第 keep 个最近的交易日（含）及之后保留
+    cur.execute("DELETE FROM stock_monitor_log_t WHERE trade_date < %s", (cutoff,))
+    return cur.rowcount, cutoff
+
+
 def main():
     target = norm_trade_date(sys.argv[1] if len(sys.argv) > 1 else None)
 
@@ -356,6 +375,13 @@ def main():
                           f'{RULE_TYPE_NAMES.get(rule["rule_type"], rule["rule_type"])} - {detail}')
                 else:
                     print(f'ℹ️ 已存在预警记录（跳过）：{rule["stock_name"]}({rule["ts_code"]}) {target}')
+
+            # 滚动清理：写入最新交易日后，删除最早交易日的预警记录，避免表无限增长
+            pruned, cutoff = prune_old_logs(cur)
+            conn.commit()
+            if pruned:
+                print(f'🧹 滚动清理：删除早于 {cutoff} 的预警记录 {pruned} 条'
+                      f'（仅保留最近 {KEEP_TRADE_DAYS} 个交易日）')
     finally:
         close_connection(conn)
 

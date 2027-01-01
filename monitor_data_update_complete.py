@@ -12,6 +12,9 @@
    截止基准日总数据量、基准日当日新增量；
    基准日 = 查询范围最后一个交易日（未指定范围时取 stock_daily_t 最新交易日）
 
+同时滚动清理 task_run_log_t 中 TASK_LOG_KEEP_DAYS（默认 30）天前的任务执行记录，
+避免该监控表无限增长（running/pending 状态的记录不删除）。
+
 用法：
   python monitor_data_update_complete.py                          # 输出到 pages/data_monitor.json
   python monitor_data_update_complete.py --json out.json          # 指定输出路径
@@ -52,6 +55,9 @@ TABLE_COMMENT_FALLBACK = {
     'stock_index_future_daily_t': '股指期货日线数据表',
     'stock_info_t': '股票基础信息表',
 }
+
+# 任务执行记录（task_run_log_t）滚动保留天数：每次监控运行时删除更早的记录
+TASK_LOG_KEEP_DAYS = 30
 
 
 def _json_default(o):
@@ -221,6 +227,29 @@ def get_table_stats(conn, ref_date):
     return result
 
 
+def prune_task_run_logs(keep_days=TASK_LOG_KEEP_DAYS):
+    """滚动清理 task_run_log_t 中 keep_days 天前的任务执行记录。
+
+    按 run_date（DATE）判断，running/pending 状态的记录保留不动，避免误删在跑任务。
+    返回删除行数；数据库连接失败返回 None。
+    """
+    conn = get_mysql_connection()
+    if not conn:
+        return None
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM task_run_log_t "
+                "WHERE run_date < DATE_SUB(CURDATE(), INTERVAL %s DAY) "
+                "AND status NOT IN ('running', 'pending')",
+                (keep_days,))
+            deleted = cursor.rowcount
+        conn.commit()
+        return deleted
+    finally:
+        close_connection(conn)
+
+
 def collect_data(days=10, start_date=None, end_date=None):
     """执行全部查询，返回结构化 dict（可序列化为 JSON）。
 
@@ -309,6 +338,15 @@ def main():
     print("=" * 60)
 
     data = collect_data(days=args.days)
+
+    # 滚动清理任务执行记录：仅保留最近 TASK_LOG_KEEP_DAYS 天，避免表无限增长
+    pruned = prune_task_run_logs()
+    if pruned is None:
+        print("⚠️ 任务执行记录清理跳过：数据库连接失败")
+    elif pruned:
+        print(f"🧹 任务执行记录滚动清理：删除 {pruned} 条 {TASK_LOG_KEEP_DAYS} 天前的记录")
+    else:
+        print(f"🧹 任务执行记录滚动清理：无 {TASK_LOG_KEEP_DAYS} 天前的记录需删除")
 
     if args.stdout:
         print(json.dumps(data, ensure_ascii=False, default=_json_default))

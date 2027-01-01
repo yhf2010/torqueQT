@@ -103,8 +103,8 @@ from monitor_run_daily_tasks_complete import (
     MANUAL_LOG_DIR,
 )
 from module_query_manual_tasks import (
-    query_strategy_tasks,
-    query_strategy_today_summary,
+    query_manual_tasks,
+    query_manual_today_summary,
 )
 
 PAGE_DIR = os.path.join(BASE_DIR, 'pages')
@@ -1315,9 +1315,12 @@ def api_stock_analyzer_reports_delete():
 # 接口立即返回 task_id，前端轮询状态；用户切换页面不会中断分析。
 class AnalyzerTask:
     __slots__ = ('tid', 'code6', 'display_code', 'name', 'status',
-                 'url', 'error', 'created', 'finished')
+                 'url', 'error', 'created', 'finished',
+                 'run_id', 'log', 'label', 'start', 'start_ts',
+                 'end', 'duration', 'proc', 'cancelled')
 
-    def __init__(self, tid: str, code6: str, display_code: str, name: str):
+    def __init__(self, tid: str, code6: str, display_code: str, name: str,
+                 run_id: str, log: str, label: str, start: str, start_ts: float):
         self.tid = tid
         self.code6 = code6
         self.display_code = display_code
@@ -1327,6 +1330,16 @@ class AnalyzerTask:
         self.error = None
         self.created = time.time()
         self.finished = None
+        # 以下字段用于写入手动任务监控（task_run_log_t.source='analyzer'）
+        self.run_id = run_id          # analyzer_YYYYMMDD_HHMMSS_<code6>
+        self.log = log                # manual_logs/ 下的明细日志文件名
+        self.label = label            # 任务名（智能分析 · 名称(代码)）
+        self.start = start            # 开始时间 'YYYY-MM-DD HH:MM:SS'
+        self.start_ts = start_ts
+        self.end = None
+        self.duration = None
+        self.proc = None              # 运行中的子进程，供手动任务页取消
+        self.cancelled = False
 
 
 def _analyzer_python() -> str:
@@ -1339,7 +1352,9 @@ class AnalyzerTaskManager:
 
     - 队列有上限：满了 submit 返回 None（接口回 429），避免无限排队等待；
     - 已完成任务只保留最近 _MAX_KEEP 条，超出按结束时间淘汰，避免内存只增不减；
-    - 任务字段统一通过 _update() 在锁内写入，轮询线程不会读到半更新的状态。
+    - 任务字段统一通过 _update() 在锁内写入，轮询线程不会读到半更新的状态；
+    - 每次提交/结束把 running→success/failed 写入 task_run_log_t（source='analyzer'），
+      使智能分析任务纳入「数据同步与任务监控 → 手动任务」页统一管理。
     """
 
     _MAX_QUEUE = max(1, int(os.environ.get('ANALYZER_QUEUE_MAX', '20')))
@@ -1375,6 +1390,10 @@ class AnalyzerTaskManager:
             task = self.get(tid)
             if not task:
                 continue
+            if task.cancelled:      # 排队期间已被手动任务页取消
+                self._update(task, status='error', error='任务已被手动取消')
+                self._finalize(task)
+                continue
             self._update(task, status='running')
             try:
                 self._exec(task)
@@ -1386,24 +1405,63 @@ class AnalyzerTaskManager:
                     if task.status == 'running':
                         task.status = 'error'
                         task.error = task.error or '未知错误'
+                self._finalize(task)
+
+    def _finalize(self, task: AnalyzerTask):
+        """任务结束：回写 task_run_log_t 最终状态（手动任务页据此展示成功/失败）。"""
+        end_ts = task.finished or time.time()
+        end_str = datetime.fromtimestamp(end_ts).strftime('%Y-%m-%d %H:%M:%S')
+        duration = round(end_ts - task.start_ts, 1) if task.start_ts else None
+        self._update(task, end=end_str, duration=duration)
+        try:
+            write_manual_run_log('analyze.py',
+                                 'success' if task.status == 'done' else 'failed',
+                                 task.start, end_str, duration,
+                                 log=task.log, task_name=task.label,
+                                 source='analyzer', run_id=task.run_id)
+        except Exception:
+            pass
 
     def _exec(self, task: AnalyzerTask):
-        """调用 analyze.py 生成报告并重命名落盘（与原同步接口逻辑一致）。"""
+        """调用 analyze.py 生成报告并重命名落盘，输出写入 manual_logs/ 明细日志。"""
+        if task.cancelled:
+            self._update(task, status='error', error='任务已被手动取消')
+            return
         cmd = [_analyzer_python(), os.path.join(ANALYZER_PKG_DIR, 'analyze.py'),
                task.code6, '--out', ANALYZER_DIR, '--no-md', '--quiet']
         env = dict(os.environ)
         # 仅类 Unix 需要把 Homebrew 等路径前置；Windows 上这些 PATH 项无效且无意义
         if os.name != 'nt':
             env['PATH'] = '/usr/local/bin:/usr/bin:/bin:' + env.get('PATH', '')
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True,
-                                  timeout=600, cwd=ANALYZER_PKG_DIR, env=env,
-                                  encoding='utf-8')
-        except subprocess.TimeoutExpired:
-            self._update(task, status='error', error='分析超时（超过10分钟），请稍后重试')
+        os.makedirs(MANUAL_LOG_DIR, exist_ok=True)
+        log_path = os.path.join(MANUAL_LOG_DIR, task.log)
+        out = ''
+        with open(log_path, 'a', encoding='utf-8') as log_fp:
+            try:
+                proc = subprocess.Popen(cmd, cwd=ANALYZER_PKG_DIR, env=env,
+                                        stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT,
+                                        text=True, encoding='utf-8',
+                                        errors='replace')
+            except OSError as e:
+                self._update(task, status='error', error=f'启动失败：{e}')
+                return
+            self._update(task, proc=proc)
+            try:
+                out, _ = proc.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, _ = proc.communicate()
+                log_fp.write(out or '')
+                self._update(task, status='error', error='分析超时（超过10分钟），请稍后重试')
+                return
+            log_fp.write(out or '')
+
+        if task.cancelled:
+            self._update(task, status='error', error='任务已被手动取消')
             return
         if proc.returncode != 0:
-            err_lines = [ln for ln in (proc.stderr or '').splitlines()
+            err_lines = [ln for ln in (out or '').splitlines()
                          if ln.strip() and not ln.lstrip().startswith('[*]')]
             self._update(task, status='error', error=(
                 (err_lines[-1].strip() if err_lines else '')
@@ -1426,9 +1484,20 @@ class AnalyzerTaskManager:
                      url=f'/analyzer/report/{fname}')
 
     def submit(self, code6: str, display_code: str, name: str):
-        """提交分析任务；排队已满时返回 None（由接口转成 429）。"""
+        """提交分析任务；排队已满时返回 None（由接口转成 429）。
+
+        同时写入 task_run_log_t（source='analyzer'），使任务出现在
+        「数据同步与任务监控 → 手动任务」页，并与选股策略手动任务统一管理。
+        """
+        now = datetime.now()
+        ts = now.strftime('%Y%m%d_%H%M%S')
         tid = f'a{int(time.time() * 1000)}{random.randrange(1000)}'
-        task = AnalyzerTask(tid, code6, display_code, name)
+        start = now.strftime('%Y-%m-%d %H:%M:%S')
+        task = AnalyzerTask(tid, code6, display_code, name,
+                            run_id=f'analyzer_{ts}_{code6}',
+                            log=f'manual_analyzer_{code6}_{ts}.log',
+                            label=f'智能分析 · {name}({display_code})',
+                            start=start, start_ts=now.timestamp())
         with self._lock:
             self._tasks[tid] = task
             self._prune_locked()
@@ -1438,7 +1507,38 @@ class AnalyzerTaskManager:
             with self._lock:
                 self._tasks.pop(tid, None)
             return None
+        try:
+            write_manual_run_log('analyze.py', 'running', start, None, None,
+                                 log=task.log, task_name=task.label,
+                                 source='analyzer', run_id=task.run_id)
+        except Exception:
+            pass
         return tid
+
+    def cancel(self, run_id: str):
+        """按 run_id 取消智能分析任务：排队中直接标记取消，运行中终止子进程。
+
+        返回提示语；任务不存在或已结束返回 None。
+        """
+        with self._lock:
+            task = next((t for t in self._tasks.values()
+                         if t.run_id == run_id), None)
+            if task is None or task.status not in ('pending', 'running'):
+                return None
+            task.cancelled = True
+            proc = task.proc
+            display = task.display_code
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            except Exception:
+                pass
+            return f'已终止智能分析任务 {display}（PID={proc.pid}）'
+        return f'已取消排队中的智能分析任务 {display}'
 
     def get(self, tid: str):   # 返回 AnalyzerTask（.venv 为 Python 3.9，避免 PEP604 注解）
         with self._lock:
@@ -1666,7 +1766,7 @@ def data_monitor():
 
 @app.route('/manual-tasks')
 def manual_tasks():
-    """功能：手动任务页：展示策略选股结果页【运行策略】提交的选股脚本执行记录。
+    """功能：手动任务页：展示策略选股与智能分析提交的脚本执行记录。
 
     方法：GET
     参数：无
@@ -1686,7 +1786,8 @@ def backfill_page():
 
 @app.route('/api/manual_tasks')
 def api_manual_tasks():
-    """功能：手动任务数据：选股策略手动执行记录（task_run_log_t.source='strategy'）。
+    """功能：手动任务数据：选股策略 + 智能分析的手动执行记录
+    （task_run_log_t.source='strategy' / 'analyzer'）。
 
     方法：GET
     参数：query/body 参数 limit
@@ -1700,7 +1801,7 @@ def api_manual_tasks():
     except (TypeError, ValueError):
         limit = 200
 
-    tasks = query_strategy_tasks(limit)
+    tasks = query_manual_tasks(limit)
     if tasks is None:
         return jsonify({'error': '数据库连接失败'}), 500
 
@@ -1717,7 +1818,7 @@ def api_manual_tasks():
             t['duration'] = st.get('duration')
             t['log'] = st.get('log') or t['log']
 
-    summary = query_strategy_today_summary()
+    summary = query_manual_today_summary()
     if summary is None:
         summary = {'total': 0, 'success': 0, 'failed': 0, 'running': 0}
     return jsonify({'summary': summary, 'tasks': tasks})
@@ -1732,12 +1833,21 @@ def api_manual_task_cancel():
     返回：JSON {ok, pid, killed, message, error}
 
     请求体：{run_id? : 运行编号, script? : 脚本名}
-        至少传一个。返回：{ok, pid, message}"""
+        至少传一个。返回：{ok, pid, message}
+        智能分析任务（run_id 以 analyzer_ 开头 / script=analyze.py）转交
+        AnalyzerTaskManager 处理。"""
     payload = request.get_json(silent=True) or {}
     run_id = (payload.get('run_id') or '').strip()
     script = (payload.get('script') or '').strip()
     if not run_id and not script:
         return jsonify({'ok': False, 'error': '需传 run_id 或 script'}), 400
+
+    # 智能分析任务（source='analyzer'）由进程内 AnalyzerTaskManager 管理
+    if run_id.startswith('analyzer_') or script == 'analyze.py':
+        message = _TASKS.cancel(run_id)
+        if not message:
+            return jsonify({'ok': False, 'error': '任务不在运行中或已结束'}), 404
+        return jsonify({'ok': True, 'killed': True, 'message': message})
 
     target_pid = None
     killed = False
@@ -3840,7 +3950,7 @@ def _parse_strategy_file(path):
 
 
 # 已下线策略脚本：文件保留（历史数据仍可查），但不在选股策略/相似选股页面展示，也不再允许运行
-RETIRED_STRATEGY_FILES = {'select_wave23_scanner.py'}
+RETIRED_STRATEGY_FILES = set()
 
 
 def _load_strategies_meta():
@@ -3867,6 +3977,11 @@ def _load_strategies_meta():
         _strategy_meta_cache['sig'] = sig
         _strategy_meta_cache['data'] = metas
     return _strategy_meta_cache['data']
+
+
+def _active_strategy_names():
+    """当前仍存在的策略名集合（脚本已删除/已下线的策略不在其中）。"""
+    return {m.get('strategy') for m in _load_strategies_meta() if m.get('strategy')}
 
 
 @app.route('/api/latest_trade_date')
@@ -3945,7 +4060,7 @@ def api_strategy_analysis():
              'avg_gain_10d': float(r['avg_gain_10d']) if r['avg_gain_10d'] is not None else None,
              'stock_count': int(r['stock_count']),
              'latest_trade_date': r['latest_trade_date']}
-            for r in rows]
+            for r in rows if r['strategy'] in _active_strategy_names()]
     return jsonify({'strategies': data})
 
 
@@ -3957,11 +4072,14 @@ def api_strategy_analysis_window():
     参数：query/body 参数 days
     返回：JSON {window_dates, price_end_date, strategies, error}
 
-    计算周期与统计窗口一致（days=N）：
-          ret = (T+N 日收盘 / T 日收盘 - 1) × 100，不足 N 个未来日时按实际已有最后一日收盘计算
-                （至少 1 个未来日才计入）。
-          另返回平均最大涨幅/最大跌幅（区间最高/最低收盘口径），用于样本明细参考。
+    买入价口径：基准价取 T 之后第一个有开盘价的交易日的开盘价（正常即 T+1，
+               停牌无开盘价时顺延），与「策略回测」页面口径一致。
+          ret = (T+1 起第 N 个交易日收盘 / 买入价 - 1) × 100，不足 N 个未来日时
+                按实际已有最后一日收盘计算（至少 1 个未来日才计入）。
+          avg_gain：窗口内最高收盘相对买入价的最大涨幅。
+          avg_down：窗口内最低收盘相对「策略命中日收盘价」的最大跌幅（即最大回撤口径）。
         直接从 stock_daily_t 实时取价，不依赖 max_gain_10d/max_down_10d 回填。
+        仅返回当前仍存在的策略（脚本已被删除/下线的策略不出现在柱状图中）。
         返回：JSON {window_dates, price_end_date, strategies, error}
                [{strategy, avg_ret, avg_gain, avg_down, pick_count, sample_count,
                  full_count, partial_count}]}"""
@@ -3996,18 +4114,21 @@ def api_strategy_analysis_window():
     if picks is None:
         return jsonify({'error': '数据库连接失败'}), 500
 
-    # 4. 只取选股涉及的股票在窗口内的收盘价（避免全市场数万行扫描）
+    # 4. 只取选股涉及的股票在窗口内的收盘价/开盘价（避免全市场数万行扫描）
     codes = sorted({p['ts_code'] for p in picks})
     price_map = {}
+    open_map = {}
     if codes:
         cph = ','.join(['%s'] * len(codes))
         price_rows = query_db(
-            "SELECT ts_code, trade_date, close FROM stock_daily_t "
+            "SELECT ts_code, trade_date, open, close FROM stock_daily_t "
             f"WHERE ts_code IN ({cph}) AND trade_date>=%s AND trade_date<=%s AND close>0",
             codes + [min_d, price_end])
-        # {ts_code: {trade_date: close}}
+        # {ts_code: {trade_date: close}} / {ts_code: {trade_date: open}}
         for r in (price_rows or []):
             price_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['close'])
+            if r['open'] is not None and float(r['open']) > 0:
+                open_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['open'])
     # 每只股票的交易日期只排一次，避免在选股循环里反复排序
     sorted_dates = {c: sorted(d) for c, d in price_map.items()}
 
@@ -4018,9 +4139,18 @@ def api_strategy_analysis_window():
     for p in picks:
         code, td = p['ts_code'], p['selected_date']
         px = price_map.get(code)
+        op = open_map.get(code, {})
+        dates_of_code = sorted_dates.get(code, ())
+        base_close = None
+        base_open = None
         future_closes = None
         if px and td in px:
-            future_closes = [px[d] for d in sorted_dates.get(code, ()) if d > td][:days]
+            base_close = px[td]
+            # 买入日：T 之后第一个有有效开盘价的交易日（停牌无开盘价则顺延）
+            buy_date = next((d for d in dates_of_code if d > td and d in op), None)
+            if buy_date is not None:
+                base_open = op[buy_date]
+                future_closes = [px[d] for d in dates_of_code if d >= buy_date][:days]
         for s in (p.get('strategy') or '').split(','):
             s = s.strip()
             if not s:
@@ -4028,14 +4158,15 @@ def api_strategy_analysis_window():
             a = sm.setdefault(s, {'pick': 0, 'rsum': 0.0, 'gsum': 0.0, 'dsum': 0.0, 'n': 0,
                                   'full': 0, 'partial': 0})
             a['pick'] += 1
-            if not future_closes:
+            if not future_closes or not base_open or not base_close:
                 continue
-            base = px[td]
             # N 日涨跌幅：已满 N 日用第 N 个未来收盘，未满用最后一个已有收盘
             end_close = future_closes[days - 1] if len(future_closes) >= days else future_closes[-1]
-            ret = (end_close / base - 1) * 100
-            gain = (max(future_closes) / base - 1) * 100
-            down = (min(future_closes) / base - 1) * 100
+            ret = (end_close / base_open - 1) * 100
+            # 最大涨幅相对买入价（T+1 开盘）
+            gain = (max(future_closes) / base_open - 1) * 100
+            # 最大回撤：窗口内最低收盘相对「策略命中日收盘价」的跌幅
+            down = (min(future_closes) / base_close - 1) * 100
             is_full = len(future_closes) >= days
             a['rsum'] += ret
             a['gsum'] += gain
@@ -4043,8 +4174,12 @@ def api_strategy_analysis_window():
             a['n'] += 1
             a['full' if is_full else 'partial'] += 1
 
+    # 已删除/已下线策略（脚本已不存在于 _load_strategies_meta）不再参与柱状图展示
+    allowed = _active_strategy_names()
     strategies = []
     for name, a in sm.items():
+        if allowed and name not in allowed:
+            continue
         strategies.append({
             'strategy': name,
             'avg_ret': round(a['rsum'] / a['n'], 4) if a['n'] else None,
@@ -4070,7 +4205,9 @@ def api_strategy_analysis_samples():
     返回：JSON {rows, total, error}
 
     口径与 /api/strategy_analysis_window 完全一致，直接从 stock_daily_t 取价动态计算，
-        不依赖 strategy_selected_stock_daily_t 表的 max_gain_10d/max_down_10d 回填字段。"""
+        不依赖 strategy_selected_stock_daily_t 表的 max_gain_10d/max_down_10d 回填字段。
+        max_gain_10d：窗口内最高收盘相对 T+1 开盘（买入价）的最大涨幅；
+        max_down_10d：窗口内最低收盘相对策略命中日收盘价的最大跌幅（最大回撤）。"""
     strategy = request.args.get('strategy', '').strip()
     start = request.args.get('start', '').strip()
     end = request.args.get('end', '').strip()
@@ -4078,6 +4215,9 @@ def api_strategy_analysis_samples():
     days = max(1, min(days, 60))
     if not strategy or not start or not end:
         return jsonify({'error': '缺少 strategy/start/end 参数'}), 400
+    # 已删除/已下线的策略不再提供下钻数据
+    if strategy not in _active_strategy_names():
+        return jsonify({'rows': [], 'total': 0, 'retired': True})
 
     rows = query_db(
         "SELECT ts_code, stock_name, selected_date, strategy, selected "
@@ -4095,21 +4235,34 @@ def api_strategy_analysis_samples():
     price_end = future_dates[-1] if future_dates else end
 
     price_rows = query_db(
-        "SELECT ts_code, trade_date, close FROM stock_daily_t "
+        "SELECT ts_code, trade_date, open, close FROM stock_daily_t "
         "WHERE trade_date>=%s AND trade_date<=%s AND close>0", (start, price_end)) or []
     price_map = {}
+    open_map = {}
     for r in price_rows:
         price_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['close'])
+        if r['open'] is not None and float(r['open']) > 0:
+            open_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['open'])
+    sorted_dates = {c: sorted(d) for c, d in price_map.items()}
 
     for r in rows:
         td = r['selected_date']
         px = price_map.get(r['ts_code'])
+        op = open_map.get(r['ts_code'], {})
+        base_close = px.get(td) if px else None
+        base_open = None
         future_closes = None
-        if px and td in px:
-            future_closes = [px[d] for d in sorted(px) if d > td][:days]
-        if future_closes:
-            r['max_gain_10d'] = round((max(future_closes) / px[td] - 1) * 100, 2)
-            r['max_down_10d'] = round((min(future_closes) / px[td] - 1) * 100, 2)
+        if px and base_close:
+            # 买入价：T 之后第一个有开盘价的交易日的开盘价（停牌则顺延）
+            buy_date = next((d for d in sorted_dates.get(r['ts_code'], ())
+                             if d > td and d in op), None)
+            if buy_date is not None:
+                base_open = op[buy_date]
+                future_closes = [px[d] for d in sorted_dates[r['ts_code']]
+                                 if d >= buy_date][:days]
+        if future_closes and base_open:
+            r['max_gain_10d'] = round((max(future_closes) / base_open - 1) * 100, 2)
+            r['max_down_10d'] = round((min(future_closes) / base_close - 1) * 100, 2)
             r['future_days'] = len(future_closes)
         else:
             r['max_gain_10d'] = None
@@ -5278,7 +5431,7 @@ def api_wave_pattern():
     参数：query/body 参数 code、strategy、end
               end 浪形识别截止交易日（YYYYMMDD，可空则取最新交易日）。
         返回：JSON {points, error}；JSON（结构见实现说明）
-        仅「2浪日线选股」「波浪理论2浪末/3浪初」两种策略有点位，其余返回空数组。"""
+        仅「2浪日线选股」有浪形点位，其余策略返回空数组。"""
     code = request.args.get('code', '').strip()
     if not code:
         return jsonify({'points': [], 'error': '缺少 code 参数'}), 400

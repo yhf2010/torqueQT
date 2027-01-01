@@ -8,6 +8,8 @@
   - 本模块负责「日志解析」+「数据库写入」，不涉及 HTTP 请求/响应。
   - app.py 的 /api/cron_tasks 接口调用 parse_cron_run() 获取解析结果。
   - write_run_log() 将解析结果持久化到 task_run_log_t 表。
+  - 独立运行时写入最新运行记录后，滚动删除更早交易日的记录（仅保留最近
+    KEEP_TRADE_DAYS=1 个交易日，running/pending 记录保留）。
   - app.py 的 /api/cron_run 手动触发接口调用 get_allowed_scripts() 做白名单校验。
   - 状态判定以编排进程的心跳为证（cron_logs/daily_stock.pid/.heartbeat/.finished），
     进程被中断（kill/崩溃/关机）的批次不再误报“运行中”，而是标记为 aborted。
@@ -48,6 +50,9 @@ HEARTBEAT_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.heartbeat')
 FINISHED_FILE = os.path.join(CRON_LOG_DIR, 'daily_stock.finished')
 RUN_ALIVE_SECONDS = 120          # 心跳文件超过该秒数未刷新 → 判定进程已不在
 LEGACY_STALE_SECONDS = 15 * 60   # 老日志无心跳文件时的兜底：日志 15 分钟无写入即视为中断
+
+# task_run_log_t 滚动保留的交易日数：每次写入后删除更早交易日（按 stock_daily_t 交易日历）的记录
+KEEP_TRADE_DAYS = 1
 
 _CRON_TS_LINE = re.compile(r'^\[(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s?(?P<body>.*)$')
 # 新格式：[步骤1/20] 开始执行 指数日交易数据 (update_stock_index_daily.py)...
@@ -796,14 +801,17 @@ def write_manual_run_log(script, status, start, end, duration, rc=None, log=None
       rc:        退出码（可 None）
       log:       手动日志文件名（可 None）
       task_name: 任务名称（如 '指数日交易数据'，可 None 时从 shell 脚本提取）
-      source:    任务来源：'manual'（例行任务监控页手动触发，默认）或
-                 'strategy'（策略选股结果页运行选股策略）
+      source:    任务来源：'manual'（例行任务监控页手动触发，默认）、
+                 'strategy'（策略选股结果页运行选股策略）或
+                 'analyzer'（智能分析页提交个股分析）
       biz_date:  业务目标日 'YYYYMMDD'（选股策略提交的目标交易日，可 None）
       run_id:    显式运行编号（可 None）。例行手动触发用
                  'manual_<YYYYMMDD>_<script_stem>'（同日同脚本覆盖更新）；
                  选股策略每次提交独立编号
                  'strategy_<YYYYMMDD_HHMMSS>_<script_stem>'（由调用方生成并透传，
-                 保证 running→success 两次写入命中同一行）。
+                 保证 running→success 两次写入命中同一行）；
+                 智能分析每次提交独立编号
+                 'analyzer_<YYYYMMDD_HHMMSS>_<code6>'（同上，由调用方透传）。
 
     使用 run_id 区分定时批次（YYYYMMDD_HHMMSS）与手动执行。
     """
@@ -813,6 +821,8 @@ def write_manual_run_log(script, status, start, end, duration, rc=None, log=None
     if run_id is None:
         if source == 'strategy':
             run_id = 'strategy_' + now.strftime('%Y%m%d_%H%M%S') + '_' + script[:-3]
+        elif source == 'analyzer':
+            run_id = 'analyzer_' + now.strftime('%Y%m%d_%H%M%S')
         else:
             run_id = 'manual_' + now.strftime('%Y%m%d') + '_' + script[:-3]
     run_date = now.strftime('%Y-%m-%d')
@@ -841,7 +851,8 @@ def write_manual_run_log(script, status, start, end, duration, rc=None, log=None
             total_tasks=VALUES(total_tasks), success_tasks=VALUES(success_tasks),
             failed_tasks=VALUES(failed_tasks)
     """
-    phase = '选股策略手动执行' if source == 'strategy' else '手动执行'
+    phase = {'strategy': '选股策略手动执行',
+             'analyzer': '智能分析手动执行'}.get(source, '手动执行')
     batch_status = 'success' if status == 'success' else ('failed' if status == 'failed' else 'running')
     conn = get_mysql_connection()
     if not conn:
@@ -905,7 +916,46 @@ def close_stale_runs(active_run_id=None):
 
 
 # ---------------------------------------------------------------------------
-# 五、独立运行入口
+# 五、滚动清理：task_run_log_t 只保留最近 KEEP_TRADE_DAYS 个交易日的数据
+# ---------------------------------------------------------------------------
+
+def prune_old_run_logs(keep_days=KEEP_TRADE_DAYS):
+    """滚动清理 task_run_log_t：只保留最近 keep_days 个交易日的运行记录。
+
+    交易日以 stock_daily_t 的交易日历为准（cutoff = 倒数第 keep_days 个交易日），
+    删除 run_date 早于 cutoff 的记录，即每天滚动删除更早交易日的数据。
+    不做清理的情况：stock_daily_t 暂无行情数据（避免误删全部记录）。
+    running/pending 状态的记录不删除，避免误删仍在运行的任务。
+    返回 (删除行数, 截止交易日)；数据库连接失败返回 (None, None)。
+    """
+    from module_mysql_connection import get_mysql_connection, close_connection
+
+    conn = get_mysql_connection()
+    if not conn:
+        return None, None
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT DISTINCT trade_date FROM stock_daily_t "
+                "ORDER BY trade_date DESC LIMIT %s", (keep_days,))
+            trade_dates = [r['trade_date'] for r in cursor.fetchall()]
+            if not trade_dates:
+                return 0, None
+            d = trade_dates[-1]            # 第 keep_days 个最近的交易日
+            cutoff = f'{d[:4]}-{d[4:6]}-{d[6:8]}'
+            cursor.execute(
+                "DELETE FROM task_run_log_t "
+                "WHERE run_date < %s AND status NOT IN ('running', 'pending')",
+                (cutoff,))
+            deleted = cursor.rowcount
+        conn.commit()
+        return deleted, cutoff
+    finally:
+        close_connection(conn)
+
+
+# ---------------------------------------------------------------------------
+# 六、独立运行入口
 # ---------------------------------------------------------------------------
 
 if __name__ == '__main__':
@@ -928,3 +978,13 @@ if __name__ == '__main__':
 
     n = write_run_log(result)
     print(f"✅ 已写入 task_run_log_t: {n} 条记录")
+
+    # 滚动清理：只保留最近 KEEP_TRADE_DAYS 个交易日的运行记录，删除更早交易日的数据
+    pruned, cutoff = prune_old_run_logs()
+    if pruned is None:
+        print("⚠️ 运行记录滚动清理跳过：数据库连接失败")
+    elif pruned:
+        print(f"🧹 滚动清理：删除 {cutoff} 之前的运行记录 {pruned} 条"
+              f"（仅保留最近 {KEEP_TRADE_DAYS} 个交易日）")
+    else:
+        print(f"🧹 滚动清理：无需删除（表中仅保留最近 {KEEP_TRADE_DAYS} 个交易日）")

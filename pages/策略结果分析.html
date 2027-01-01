@@ -97,7 +97,7 @@
 </header>
 
 <div class="page-tabs">
-  <a href="/backtest">条件选股结果</a>
+  <a href="/backtest">条件选股</a>
   <a href="/backtest?view=fs">相似选股</a>
   <a href="/strategy_analysis" class="active">选股结果分析</a>
   <a href="/backtest_analysis">策略回测</a>
@@ -119,7 +119,7 @@
 
 <div class="chart-card">
   <div class="chart-title" id="chartTitle">各策略选股结果 · 窗口内10日平均涨跌幅</div>
-  <div class="chart-hint" id="chartHint">横轴：策略名称　|　纵轴：统计窗口内被该策略选中的股票，选入后 10 个交易日的算术平均涨跌幅（%），单柱展示：红涨绿跌　|　价格实时取自 stock_daily_t 动态计算；窗口内近期选入、T+10 尚未走完的股票按实际已有最后一个交易日收盘计算（tooltip 中区分已满10日/未满10日样本数）　|　点击柱形可查看该策略的选股样本列表，点击样本行展示K线图</div>
+  <div class="chart-hint" id="chartHint">横轴：策略名称　|　纵轴：统计窗口内被该策略选中的股票，以 T+1 交易日开盘价为买入基准，选入后 10 个交易日的算术平均涨跌幅（%），红涨绿跌　|　绿色柱为最大回撤：窗口内最低收盘价相对策略命中日收盘价的跌幅（负值绿色，为正表示未跌破命中日收盘、显示红色）　|　价格实时取自 stock_daily_t 动态计算；窗口内近期选入、T+10 尚未走完的股票按实际已有最后一个交易日收盘计算（tooltip 中区分已满10日/未满10日样本数）　|　点击柱形可查看该策略的选股样本列表，点击样本行展示K线图</div>
   <div id="futureTip" style="display:none;color:#b07d2b;font-size:13px;background:#fdf6e3;border:1px solid #f0e0a8;border-radius:6px;padding:8px 12px;margin-bottom:10px;">窗口内选股尚无 T+1 之后的行情数据（最新交易日选入的股票需下一交易日起才可计算），涨跌幅暂显示 N/A。</div>
   <div id="strategyChart"><div class="empty">加载中…</div></div>
   <div class="summary" id="summary"></div>
@@ -167,6 +167,7 @@ function renderChart(d) {
   _chart = echarts.init(dom);
   const pct = v => (v === null || v === undefined) ? 'N/A' : Number(v).toFixed(2) + '%';
   _chart.setOption({
+    legend: { data: ['平均涨跌幅', '最大回撤'], top: 6, itemWidth: 14, itemHeight: 10, textStyle: { fontSize: 12 } },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
@@ -174,10 +175,11 @@ function renderChart(d) {
         const x = list[params[0].dataIndex];
         return `<b>${x.strategy}</b>` +
                `<br/>平均${_days}日涨跌幅：<b>${pct(x.avg_ret)}</b>` +
+               `<br/>最大回撤：<b>${pct(x.avg_down)}</b>` +
                `<br/>选股数：${x.pick_count}（可计算 ${x.sample_count}：已满${_days}日 ${x.full_count} / 未满${_days}日 ${x.partial_count}）`;
       }
     },
-    grid: { left: 60, right: 30, top: 40, bottom: 110 },
+    grid: { left: 60, right: 30, top: 70, bottom: 110 },
     xAxis: {
       type: 'category',
       data: list.map(x => x.strategy),
@@ -186,20 +188,44 @@ function renderChart(d) {
     },
     yAxis: {
       type: 'value',
-      name: '平均涨跌幅 (%)',
+      name: '涨跌幅 (%)',
       axisLabel: { formatter: '{value}%' }
     },
     series: [
       {
         name: '平均涨跌幅',
         type: 'bar',
-        barMaxWidth: 46,
-        // 单柱展示算术平均涨跌幅：红涨绿跌，一个策略只取一个带符号的结果
+        barMaxWidth: 34,
+        // 第一根柱：算术平均涨跌幅（基准价 = T+1 开盘价），红涨绿跌
         data: list.map(x => {
           const up = (x.avg_ret !== null && x.avg_ret !== undefined && x.avg_ret >= 0);
           const color = up ? '#d93025' : '#0f9d58';
           return {
             value: x.avg_ret,
+            itemStyle: { color: color },
+            label: {
+              show: true,
+              position: up ? 'top' : 'bottom',
+              fontSize: 10,
+              color: color,
+              formatter: p => (p.value === null || p.value === undefined)
+                ? 'N/A'
+                : (Number(p.value) > 0 ? '+' : '') + Number(p.value).toFixed(1) + '%'
+            }
+          };
+        })
+      },
+      {
+        name: '最大回撤',
+        type: 'bar',
+        barMaxWidth: 34,
+        // 第二根柱：窗口内最低收盘相对「策略命中日收盘价」的最大跌幅
+        // 负值=真实回撤（绿），正值=窗口内未跌破命中日收盘（红）
+        data: list.map(x => {
+          const up = (x.avg_down !== null && x.avg_down !== undefined && x.avg_down > 0);
+          const color = up ? '#d93025' : '#0f9d58';
+          return {
+            value: x.avg_down,
             itemStyle: { color: color },
             label: {
               show: true,
@@ -245,8 +271,9 @@ async function loadAnalysis() {
   document.getElementById('chartTitle').textContent =
     '各策略选股结果 · 窗口内' + _days + '日平均涨跌幅';
   document.getElementById('chartHint').textContent =
-    '横轴：策略名称　|　纵轴：统计窗口内被该策略选中的股票，选入后 ' + _days +
-    ' 个交易日的算术平均涨跌幅（%），单柱展示：红涨绿跌' +
+    '横轴：策略名称　|　纵轴：统计窗口内被该策略选中的股票，以 T+1 交易日开盘价为买入基准，选入后 ' + _days +
+    ' 个交易日的算术平均涨跌幅（%），红涨绿跌' +
+    '　|　绿色柱为最大回撤：窗口内最低收盘价相对策略命中日收盘价的跌幅（负值绿色，为正表示未跌破命中日收盘、显示红色）' +
     '　|　价格实时取自 stock_daily_t 动态计算；窗口内近期选入、T+' + _days +
     ' 尚未走完的股票按实际已有最后一个交易日收盘计算（tooltip 中区分已满' + _days + '日/未满' + _days + '日样本数）' +
     '　|　点击柱形可查看该策略的选股样本列表，点击样本行展示K线图';

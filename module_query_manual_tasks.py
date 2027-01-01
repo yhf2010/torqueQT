@@ -4,17 +4,21 @@
 """
 手动任务数据查询模块（数据查询层）
 
-只负责「从 task_run_log_t 查询选股策略手动执行记录」，不涉及 HTTP 请求/响应。
+只负责「从 task_run_log_t 查询手动执行记录」，不涉及 HTTP 请求/响应。
 app.py 的 /api/manual_tasks 接口调用本模块。
 
-数据来源：策略选股结果页（条件选股）点击【运行策略】后，
-app.py /api/strategies_run 后台执行 select_*.py / find_similar_*.py，
-并通过 monitor_run_daily_tasks_complete.write_manual_run_log(source='strategy') 写入
-task_run_log_t（每次提交独立 run_id=strategy_YYYYMMDD_HHMMSS_<script>）。
+数据来源（两类手动任务）：
+  1. 选股策略：策略选股结果页（条件选股）点击【运行策略】后，
+     app.py /api/strategies_run 后台执行 select_*.py / find_similar_*.py，
+     通过 monitor_run_daily_tasks_complete.write_manual_run_log(source='strategy') 写入
+     task_run_log_t（每次提交独立 run_id=strategy_YYYYMMDD_HHMMSS_<script>）。
+  2. 智能分析：智能分析页提交个股分析后，app.py AnalyzerTaskManager 后台执行
+     stock_analyzer/analyze.py，写入 task_run_log_t 的 source='analyzer'
+     （每次提交独立 run_id=analyzer_YYYYMMDD_HHMMSS_<code6>）。
 
 提供：
-  - query_strategy_tasks(limit=200)：最近的选股策略手动任务列表
-  - query_strategy_today_summary()：今日选股策略手动任务 KPI 统计
+  - query_manual_tasks(limit=200)：最近的手动任务列表（选股策略 + 智能分析）
+  - query_manual_today_summary()：今日手动任务 KPI 统计（选股策略 + 智能分析）
   - resolve_strategy_titles(scripts)：脚本名 → 策略中文名（解析脚本 docstring 首行）
 """
 
@@ -110,11 +114,11 @@ def resolve_strategy_titles(scripts):
     return {s: titles.get(s, s) for s in scripts}
 
 
-def query_strategy_tasks(limit=200):
-    """查询最近的选股策略手动执行记录（按开始时间倒序）。
+def query_manual_tasks(limit=200):
+    """查询最近的手动任务执行记录（选股策略 + 智能分析，按开始时间倒序）。
 
     返回 list[dict]，每项含：
-      id / run_id / script / task_name / strategy_name / biz_date /
+      id / source / run_id / script / task_name / strategy_name / biz_date /
       status / start / end / duration / log
     """
     conn = get_mysql_connection()
@@ -122,10 +126,10 @@ def query_strategy_tasks(limit=200):
         return None
 
     sql = """
-        SELECT id, run_id, script_name, task_name, biz_date, status,
+        SELECT id, source, run_id, script_name, task_name, biz_date, status,
                start_time, end_time, duration_sec, detail_log
         FROM task_run_log_t
-        WHERE source = 'strategy'
+        WHERE source IN ('strategy', 'analyzer')
         ORDER BY start_time DESC, id DESC
         LIMIT %s
     """
@@ -134,20 +138,28 @@ def query_strategy_tasks(limit=200):
             cursor.execute(sql, (int(limit),))
             rows = cursor.fetchall()
     except Exception as e:
-        print(f"❌ 查询选股策略手动任务失败: {e}")
+        print(f"❌ 查询手动任务失败: {e}")
         return []
     finally:
         close_connection(conn)
 
-    titles = resolve_strategy_titles({r['script_name'] for r in rows})
+    # 仅选股策略需要按脚本名解析中文策略名；智能分析用提交时写入的 task_name
+    titles = resolve_strategy_titles(
+        {r['script_name'] for r in rows if r['source'] == 'strategy'})
     result = []
     for r in rows:
+        is_analyzer = r['source'] == 'analyzer'
+        if is_analyzer:
+            strategy_name = r.get('task_name') or '智能分析'
+        else:
+            strategy_name = titles.get(r['script_name'], r['script_name'])
         result.append({
             'id': r['id'],
+            'source': r['source'],
             'run_id': r['run_id'],
             'script': r['script_name'],
             'task_name': r.get('task_name'),
-            'strategy_name': titles.get(r['script_name'], r['script_name']),
+            'strategy_name': strategy_name,
             'biz_date': r.get('biz_date'),
             'status': r['status'],
             'start': _dt_str(r['start_time']),
@@ -158,8 +170,8 @@ def query_strategy_tasks(limit=200):
     return result
 
 
-def query_strategy_today_summary():
-    """今日选股策略手动任务 KPI 统计。
+def query_manual_today_summary():
+    """今日手动任务 KPI 统计（选股策略 + 智能分析）。
 
     返回 {'total', 'success', 'failed', 'running'}；连接失败返回 None。
     """
@@ -173,7 +185,7 @@ def query_strategy_today_summary():
             SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
             SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
         FROM task_run_log_t
-        WHERE source = 'strategy' AND run_date = CURDATE()
+        WHERE source IN ('strategy', 'analyzer') AND run_date = CURDATE()
     """
     try:
         with conn.cursor() as cursor:
@@ -186,7 +198,7 @@ def query_strategy_today_summary():
             'running': int(r['running'] or 0),
         }
     except Exception as e:
-        print(f"❌ 查询选股策略手动任务统计失败: {e}")
+        print(f"❌ 查询手动任务统计失败: {e}")
         return {'total': 0, 'success': 0, 'failed': 0, 'running': 0}
     finally:
         close_connection(conn)
