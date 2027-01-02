@@ -104,7 +104,9 @@
 </div>
 
 <div class="bar">
-  <label>统计窗口：最近</label>
+  <label>开始日期：</label>
+  <input type="date" id="winStart">
+  <label>持有窗口：命中后</label>
   <select id="winDays">
     <option value="5">5</option>
     <option value="10" selected>10</option>
@@ -112,7 +114,7 @@
     <option value="20">20</option>
     <option value="30">30</option>
   </select>
-  <label>个交易日</label>
+  <label>个交易日（滑动窗口，统计开始日期至今的全部选股样本）</label>
   <button id="refreshBtn">刷新计算</button>
   <span class="win-info" id="winInfo"></span>
 </div>
@@ -266,32 +268,42 @@ function renderChart(d) {
 
 async function loadAnalysis() {
   const days = document.getElementById('winDays').value;
+  const startInput = document.getElementById('winStart');
+  const startVal = (startInput.value || '').trim();
   _days = Number(days) || 10;
-  // 标题/说明中的统计周期随「统计窗口」联动
+  // 标题/说明随「持有窗口」联动
   document.getElementById('chartTitle').textContent =
-    '各策略选股结果 · 窗口内' + _days + '日平均涨跌幅';
+    '各策略选股结果 · 命中后' + _days + '日平均涨跌幅';
   document.getElementById('chartHint').textContent =
-    '横轴：策略名称　|　纵轴：统计窗口内被该策略选中的股票，以 T+1 交易日开盘价为买入基准，选入后 ' + _days +
+    '横轴：策略名称　|　纵轴：开始日期至今被该策略选中的全部股票，以 T+1 交易日开盘价为买入基准，命中后 ' + _days +
     ' 个交易日的算术平均涨跌幅（%），红涨绿跌' +
+    '　|　统计窗口为滑动窗口：每只股票自命中日起独立向后取 ' + _days + ' 个交易日' +
     '　|　绿色柱为最大回撤：窗口内最低收盘价相对策略命中日收盘价的跌幅（负值绿色，为正表示未跌破命中日收盘、显示红色）' +
-    '　|　价格实时取自 stock_daily_t 动态计算；窗口内近期选入、T+' + _days +
-    ' 尚未走完的股票按实际已有最后一个交易日收盘计算（tooltip 中区分已满' + _days + '日/未满' + _days + '日样本数）' +
+    '　|　价格实时取自 stock_daily_t 动态计算；近期命中的股票若 T+' + _days +
+    ' 尚未走完，按实际已有最后一个交易日收盘计算（tooltip 中区分已满' + _days + '日/未满' + _days + '日样本数）' +
     '　|　点击柱形可查看该策略的选股样本列表，点击样本行展示K线图';
   document.getElementById('strategyChart').innerHTML = '<div class="empty">计算中…</div>';
   document.getElementById('winInfo').textContent = '';
   document.getElementById('futureTip').style.display = 'none';
   try {
-    const r = await fetch('/api/strategy_analysis_window?days=' + encodeURIComponent(days));
+    let url = '/api/strategy_analysis_window?days=' + encodeURIComponent(days);
+    if (startVal) url += '&start=' + encodeURIComponent(startVal);
+    const r = await fetch(url);
     const d = await r.json();
     if (d.error) {
       document.getElementById('strategyChart').innerHTML = `<div class="empty">${d.error}</div>`;
       return;
     }
+    // 未指定开始日期时，后端返回默认值（最近 200 个交易日前）并回填输入框
+    if (!startVal && d.start) startInput.value = d.start;
     const ws = d.window_dates || [];
     _windowDates = ws;
     if (ws.length) {
       document.getElementById('winInfo').textContent =
-        `窗口：${fmtDate(ws[0])} ~ ${fmtDate(ws[ws.length - 1])}（${ws.length} 个交易日）`;
+        `统计范围：${fmtDate(ws[0])} ~ ${fmtDate(ws[ws.length - 1])}（${ws.length} 个选股日）　|　持有窗口：命中后 ${_days} 个交易日`;
+    } else {
+      document.getElementById('winInfo').textContent =
+        `统计范围：${fmtDate(d.start || '')} 起　|　该范围内暂无选股记录`;
     }
     renderChart(d);
   } catch (e) {
@@ -304,7 +316,7 @@ async function openSampleModal(idx) {
   const s = _list[idx];
   if (!s) return;
   document.getElementById('sampleTitle').textContent =
-    s.strategy + ' · 窗口内选股样本（' + _days + '日涨跌幅）';
+    s.strategy + ' · 累积选股样本（命中后' + _days + '日涨跌幅）';
   const body = document.getElementById('sampleBody');
   body.innerHTML = '<div class="empty">加载中…</div>';
   document.getElementById('sampleMask').style.display = 'flex';
@@ -323,7 +335,7 @@ async function openSampleModal(idx) {
     return;
   }
   if (!_sampleRows.length) {
-    body.innerHTML = '<div class="empty">该策略在统计窗口内暂无选股样本。</div>';
+    body.innerHTML = '<div class="empty">该策略暂无选股样本。</div>';
     return;
   }
   // 最大涨幅<0 时展示 --（只展示最大跌幅）；最大跌幅>0 时展示 --（只展示最大涨幅）
@@ -386,8 +398,21 @@ document.getElementById('sampleBody').addEventListener('click', function (e) {
 
 document.getElementById('refreshBtn').onclick = loadAnalysis;
 document.getElementById('winDays').onchange = loadAnalysis;
+document.getElementById('winStart').onchange = loadAnalysis;
 window.addEventListener('resize', () => { if (_chart) _chart.resize(); });
-loadAnalysis();
+// 默认开始日期：最近 30 个交易日之前（页面打开即回填，不依赖统计接口返回）
+async function initDefaultStart() {
+  const el = document.getElementById('winStart');
+  if (el.value) return;
+  try {
+    const r = await fetch('/api/recent_trade_dates?days=30');
+    const d = await r.json();
+    const ds = d.dates || [];
+    if (ds.length) el.value = fmtDate(ds[ds.length - 1]);
+  } catch (e) { /* 取不到则由统计接口返回的 start 回填 */ }
+}
+
+initDefaultStart().then(loadAnalysis);
 </script>
 </body>
 </html>

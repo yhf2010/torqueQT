@@ -4066,38 +4066,64 @@ def api_strategy_analysis():
 
 @app.route('/api/strategy_analysis_window')
 def api_strategy_analysis_window():
-    """功能：最近 N 个交易日窗口内各策略选股的 N 日算术平均涨跌幅（动态实时计算）。
+    """功能：全部累积选股记录的 N 日算术平均涨跌幅（动态实时计算）。
 
     方法：GET
-    参数：query/body 参数 days
-    返回：JSON {window_dates, price_end_date, strategies, error}
+    参数：query/body 参数 days、start（开始日期，缺省取最近 30 个交易日前）
 
+    统计样本：strategy_selected_stock_daily_t 中「开始日期至今」的全部选股记录。
+    统计窗口：每只股票自命中日起向后滑动 days 个交易日（滑动窗口），不同命中日各自独立取窗口。
     买入价口径：基准价取 T 之后第一个有开盘价的交易日的开盘价（正常即 T+1，
                停牌无开盘价时顺延），与「策略回测」页面口径一致。
           ret = (T+1 起第 N 个交易日收盘 / 买入价 - 1) × 100，不足 N 个未来日时
                 按实际已有最后一日收盘计算（至少 1 个未来日才计入）。
           avg_gain：窗口内最高收盘相对买入价的最大涨幅。
           avg_down：窗口内最低收盘相对「策略命中日收盘价」的最大跌幅（即最大回撤口径）。
-        直接从 stock_daily_t 实时取价，不依赖 max_gain_10d/max_down_10d 回填。
+    直接从 stock_daily_t 实时取价，不依赖 max_gain_10d/max_down_10d 回填。
+        样本涨跌幅按窗口天数缓存在 strategy_stat/stat_days<N>.csv：
+        每次请求读历史 CSV，只计算新增命中日与窗口未走完（future_days<N）的样本，
+        再合并统计，避免每次从头全量重算。
         仅返回当前仍存在的策略（脚本已被删除/下线的策略不出现在柱状图中）。
         返回：JSON {window_dates, price_end_date, strategies, error}
                [{strategy, avg_ret, avg_gain, avg_down, pick_count, sample_count,
                  full_count, partial_count}]}"""
     days = request.args.get('days', default=10, type=int)
     days = max(1, min(days, 60))
+    start = (request.args.get('start') or '').strip()
+    # selected_date 为 varchar(8) 的 YYYYMMDD，需把日期控件传来的 2026-03-12 归一化，
+    # 否则带横线的字符串会按字典序参与比较、导致范围过滤失效
+    start = start.replace('-', '').replace('/', '')
+    if start and (len(start) != 8 or not start.isdigit()):
+        start = ''
 
-    # 1. 选股表中最近 N 个有选股记录的交易日（窗口）
-    win_rows = query_db(
-        "SELECT DISTINCT selected_date FROM strategy_selected_stock_daily_t "
-        "ORDER BY selected_date DESC LIMIT %s", (days,))
+    # 1. 统计范围起点：未指定时默认取最近 30 个交易日之前
+    if not start:
+        d_default = query_db(
+            "SELECT DISTINCT trade_date FROM stock_daily_t "
+            "ORDER BY trade_date DESC LIMIT 30")
+        if d_default is None:
+            return jsonify({'error': '数据库连接失败'}), 500
+        start = min(r['trade_date'] for r in d_default) if d_default else ''
+
+    # 2. 统计样本：开始日期至今的全部累积选股记录；days 只作为每只股票命中后的持有窗口长度
+    if start:
+        win_rows = query_db(
+            "SELECT DISTINCT selected_date FROM strategy_selected_stock_daily_t "
+            "WHERE selected_date>=%s ORDER BY selected_date ASC", (start,))
+    else:
+        win_rows = query_db(
+            "SELECT DISTINCT selected_date FROM strategy_selected_stock_daily_t "
+            "ORDER BY selected_date ASC")
     if win_rows is None:
         return jsonify({'error': '数据库连接失败'}), 500
     if not win_rows:
-        return jsonify({'window_dates': [], 'strategies': []})
-    window_dates = sorted(r['selected_date'] for r in win_rows)
-    min_d, max_d = window_dates[0], window_dates[-1]
+        return jsonify({'window_dates': [], 'strategies': [], 'start': start})
+    window_dates = [r['selected_date'] for r in win_rows]
+    max_d = window_dates[-1]
+    # 开始日期早于表内最早选股日时，实际从最早选股日开始统计
+    start = max(start, window_dates[0]) if start else window_dates[0]
 
-    # 2. 窗口最晚日之后再取 days 个交易日，保证 T+days 价格可取（计算周期与统计窗口一致）
+    # 3. 最晚命中日之后再取 days 个交易日，保证每只股票命中后 days 个交易日价格可取
     future_rows = query_db(
         "SELECT DISTINCT trade_date FROM stock_daily_t WHERE trade_date>%s "
         "ORDER BY trade_date ASC LIMIT %s", (max_d, days))
@@ -4106,51 +4132,27 @@ def api_strategy_analysis_window():
     future_dates = [r['trade_date'] for r in future_rows]
     price_end = future_dates[-1] if future_dates else max_d
 
-    # 3. 取窗口内全部选股记录
-    ph = ','.join(['%s'] * len(window_dates))
+    # 4. 取开始日期至最近一个交易日的选股记录
+    latest_row = query_db("SELECT MAX(trade_date) d FROM stock_daily_t")
+    if latest_row is None:
+        return jsonify({'error': '数据库连接失败'}), 500
+    latest_d = latest_row[0]['d'] if latest_row and latest_row[0]['d'] else max_d
     picks = query_db(
-        f"SELECT ts_code, selected_date, strategy FROM strategy_selected_stock_daily_t "
-        f"WHERE selected_date IN ({ph})", window_dates)
+        "SELECT ts_code, selected_date, strategy FROM strategy_selected_stock_daily_t "
+        "WHERE selected_date>=%s AND selected_date<=%s", (start, latest_d))
     if picks is None:
         return jsonify({'error': '数据库连接失败'}), 500
 
-    # 4. 只取选股涉及的股票在窗口内的收盘价/开盘价（避免全市场数万行扫描）
-    codes = sorted({p['ts_code'] for p in picks})
-    price_map = {}
-    open_map = {}
-    if codes:
-        cph = ','.join(['%s'] * len(codes))
-        price_rows = query_db(
-            "SELECT ts_code, trade_date, open, close FROM stock_daily_t "
-            f"WHERE ts_code IN ({cph}) AND trade_date>=%s AND trade_date<=%s AND close>0",
-            codes + [min_d, price_end])
-        # {ts_code: {trade_date: close}} / {ts_code: {trade_date: open}}
-        for r in (price_rows or []):
-            price_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['close'])
-            if r['open'] is not None and float(r['open']) > 0:
-                open_map.setdefault(r['ts_code'], {})[r['trade_date']] = float(r['open'])
-    # 每只股票的交易日期只排一次，避免在选股循环里反复排序
-    sorted_dates = {c: sorted(d) for c, d in price_map.items()}
+    # 4. 样本涨跌幅：读 strategy_stat 的历史 CSV 缓存，只计算缺失/窗口未走完的样本
+    from module_strategy_stat_cache import get_sample_stats
+    stats = get_sample_stats(days, picks, price_end, query_db)
 
     # {strategy: {'pick':总选股数, 'rsum':N日涨跌幅合计, 'gsum':x,'dsum':y,
     #             'n':可计算样本,'full':a,'partial':b}}
     # 最新交易日选入、尚无 T+1 未来行情的股票计入 pick_count 但涨跌幅暂不可算（null）
     sm = {}
     for p in picks:
-        code, td = p['ts_code'], p['selected_date']
-        px = price_map.get(code)
-        op = open_map.get(code, {})
-        dates_of_code = sorted_dates.get(code, ())
-        base_close = None
-        base_open = None
-        future_closes = None
-        if px and td in px:
-            base_close = px[td]
-            # 买入日：T 之后第一个有有效开盘价的交易日（停牌无开盘价则顺延）
-            buy_date = next((d for d in dates_of_code if d > td and d in op), None)
-            if buy_date is not None:
-                base_open = op[buy_date]
-                future_closes = [px[d] for d in dates_of_code if d >= buy_date][:days]
+        m = stats.get((p['ts_code'], p['selected_date']))
         for s in (p.get('strategy') or '').split(','):
             s = s.strip()
             if not s:
@@ -4158,27 +4160,23 @@ def api_strategy_analysis_window():
             a = sm.setdefault(s, {'pick': 0, 'rsum': 0.0, 'gsum': 0.0, 'dsum': 0.0, 'n': 0,
                                   'full': 0, 'partial': 0})
             a['pick'] += 1
-            if not future_closes or not base_open or not base_close:
+            if not m:
                 continue
-            # N 日涨跌幅：已满 N 日用第 N 个未来收盘，未满用最后一个已有收盘
-            end_close = future_closes[days - 1] if len(future_closes) >= days else future_closes[-1]
-            ret = (end_close / base_open - 1) * 100
-            # 最大涨幅相对买入价（T+1 开盘）
-            gain = (max(future_closes) / base_open - 1) * 100
-            # 最大回撤：窗口内最低收盘相对「策略命中日收盘价」的跌幅
-            down = (min(future_closes) / base_close - 1) * 100
-            is_full = len(future_closes) >= days
+            ret, gain, down, fdays = m
             a['rsum'] += ret
             a['gsum'] += gain
             a['dsum'] += down
             a['n'] += 1
-            a['full' if is_full else 'partial'] += 1
+            a['full' if fdays >= days else 'partial'] += 1
 
     # 已删除/已下线策略（脚本已不存在于 _load_strategies_meta）不再参与柱状图展示
     allowed = _active_strategy_names()
     strategies = []
     for name, a in sm.items():
         if allowed and name not in allowed:
+            continue
+        # 仅统计可计算的样本：最近一个交易日选入、尚无 T+1 行情的记录不参与柱状图
+        if not a['n']:
             continue
         strategies.append({
             'strategy': name,
@@ -4192,25 +4190,28 @@ def api_strategy_analysis_window():
         })
     strategies.sort(key=lambda x: (x['avg_ret'] is None, -(x['avg_ret'] or 0)))
     return jsonify({'window_dates': window_dates,
+                    'start': start,
                     'price_end_date': price_end,
                     'strategies': strategies})
 
 
 @app.route('/api/strategy_analysis_samples')
 def api_strategy_analysis_samples():
-    """功能：策略结果分析页下钻：返回某策略在日期窗口内的选股样本，并按 days 参数实时计算最大涨/跌幅。
+    """功能：策略结果分析页下钻：返回某策略的全部累积选股样本，并按 days 参数实时计算最大涨/跌幅。
 
     方法：GET
     参数：query/body 参数 strategy、start、end、days
     返回：JSON {rows, total, error}
 
+    start/end 为统计样本的日期范围（前端传入全部累积选股记录的起止日）。
     口径与 /api/strategy_analysis_window 完全一致，直接从 stock_daily_t 取价动态计算，
         不依赖 strategy_selected_stock_daily_t 表的 max_gain_10d/max_down_10d 回填字段。
         max_gain_10d：窗口内最高收盘相对 T+1 开盘（买入价）的最大涨幅；
         max_down_10d：窗口内最低收盘相对策略命中日收盘价的最大跌幅（最大回撤）。"""
     strategy = request.args.get('strategy', '').strip()
-    start = request.args.get('start', '').strip()
-    end = request.args.get('end', '').strip()
+    # 同 window 接口：selected_date 为 varchar(8)，需归一化日期格式
+    start = request.args.get('start', '').strip().replace('-', '').replace('/', '')
+    end = request.args.get('end', '').strip().replace('-', '').replace('/', '')
     days = request.args.get('days', default=10, type=int)
     days = max(1, min(days, 60))
     if not strategy or not start or not end:
@@ -4234,9 +4235,15 @@ def api_strategy_analysis_samples():
     future_dates = [r['trade_date'] for r in future_rows]
     price_end = future_dates[-1] if future_dates else end
 
-    price_rows = query_db(
-        "SELECT ts_code, trade_date, open, close FROM stock_daily_t "
-        "WHERE trade_date>=%s AND trade_date<=%s AND close>0", (start, price_end)) or []
+    price_rows = []
+    codes = sorted({r['ts_code'] for r in rows})
+    for i in range(0, len(codes), 500):
+        chunk = codes[i:i + 500]
+        cph = ','.join(['%s'] * len(chunk))
+        price_rows += query_db(
+            f"SELECT ts_code, trade_date, open, close FROM stock_daily_t "
+            f"WHERE ts_code IN ({cph}) AND trade_date>=%s AND trade_date<=%s AND close>0",
+            chunk + [start, price_end]) or []
     price_map = {}
     open_map = {}
     for r in price_rows:
